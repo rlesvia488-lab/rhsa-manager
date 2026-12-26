@@ -34,7 +34,7 @@ again in the next window. The history survives because it is kept on the app's o
 | **Weekly files** | Each file with its own result, comparison and reports |
 | **Servers**, one server | Week-by-week history, everything that happened, available updates, applications, SSH attempts |
 | **Manual checks** | Servers a person has to log in to, rejected keys, failed patches |
-| **Settings** | Vault, which servers have SSH access, trigram rules, column names, Red Hat data and fix rules, audit log |
+| **Settings** | Only for administrators. Vault, sign-in with WSO2, which servers have SSH access, trigram rules, column names, Red Hat data and fix rules, audit log |
 
 ### Doesn't look right
 
@@ -130,7 +130,7 @@ short note. The report shows these as *fixed by hand*, with name, time and note 
 ## Install (no internet on the server)
 
 Needs one RHEL 8 or 9 VM **that is not rebuilt weekly** (4 CPU, 8 GB memory, 50 GB disk is a starting point) and Java 21 from your
-internal repository. It must reach every server on port 22, and Vault if you use it.
+internal repository. It must reach every server on port 22, plus WSO2 and Vault if you use them.
 
 Copy the release files to the VM, then inside that folder:
 
@@ -141,7 +141,7 @@ sudo vi /etc/rhsa-manager/rhsa-manager.env
 sudo systemctl enable --now rhsa-manager
 ```
 
-The installer writes a random admin password to that file. Then open `http://<vm>:8080`. To update later: replace the jar, run
+The installer writes a random password for the local administrator to that file. Then open `http://<vm>:8080`. To update later: replace the jar, run
 `install.sh` again, restart the service. Your settings and data stay.
 
 ### One jar, or nginx in front
@@ -155,6 +155,44 @@ sudo ./deploy/install-nginx.sh
 ```
 
 Replace the temporary certificate it makes with one from your CA. Use the same version of the jar and the ZIP. **Use HTTPS before real use:** people type a password on this page.
+
+### Sign-in with WSO2
+
+The team signs in with WSO2 Identity Server (OpenID Connect). You create the users in WSO2; this app never sees or stores their passwords.
+
+| Who | Can do |
+|---|---|
+| **Administrator** | Everything, including **Settings**: Vault, WSO2, SSH rules, Excel columns, Red Hat data, fix rules, audit log. Also whether one server is checked over SSH or by a person |
+| **Everybody else** | All other pages: import files, check, patch, manual checks, reports. No Settings in the menu, and the server refuses those requests too |
+
+**1. In the WSO2 console** (7.x: `https://<wso2>/console`)
+
+1. *Applications, New Application, Traditional Web Application*, protocol **OpenID Connect**.
+2. *Authorized redirect URL*: copy it from this app, **Settings, Sign-in (WSO2)**. It looks like `https://rhsa.example.local/login/oauth2/code/wso2`.
+3. *User Attributes*: tick **Username** and **Groups**, then *Update*. Without this WSO2 sends only an internal ID.
+4. *Advanced*: tick *Skip login consent* and *Skip logout consent*, or everybody is asked to agree at the first sign-in.
+5. *Protocol*: copy the **Client ID** and **Client Secret**.
+6. *User Management, Users*: create the people. Optional: a group such as `rhsa-admins` for administrators and `patch-team` for those who may sign in.
+
+In WSO2 5.x the same is in `https://<wso2>/carbon`: *Service Providers, Add*; *Inbound Authentication, OAuth/OpenID Connect* with grant type *Code* and the
+redirect URL as callback; *Claim Configuration* with `http://wso2.org/claims/username` and `http://wso2.org/claims/groups`.
+
+**2. In this app**, signed in with the local administrator from `rhsa-manager.env`: **Settings, Sign-in (WSO2)**
+
+1. WSO2 address, client ID, client secret. If the WSO2 certificate comes from your own CA, paste the CA certificate under *More connection options*.
+2. **Administrators, WSO2 user names**: write your own WSO2 user name. That makes you the administrator. A group works too.
+3. *Who may sign in*: a group, or empty for every user WSO2 lets into this application.
+4. **Test without saving**, switch it **On**, **Save**. No restart needed.
+5. Sign out, **Sign in with WSO2**, and check that you see *Settings*.
+
+The administrator list is read on every request: taking a name off works at once. A user disabled in WSO2 is out at the latest 10 hours after the
+last sign-in; to end it at once, restart the app. Use only the user name to name people, not an attribute that users can change themselves in WSO2.
+
+**The local administrator** (`RHSA_ADMIN_USER`, `RHSA_ADMIN_PASSWORD` in the env file) always works, also when WSO2 is down or set up
+wrongly: *Use the local administrator account* on the sign-in page. Keep that password in your password safe and use it only for that.
+
+The client secret is stored encrypted in `data/login.json`. `RHSA_WSO_ADDR`, `RHSA_WSO_CLIENT_ID`, `RHSA_WSO_CLIENT_SECRET` and `RHSA_WSO_ADMINS`
+(names separated by commas) in the env file win over the page. Use HTTPS (nginx, above).
 
 ### SSH access
 
@@ -241,7 +279,7 @@ scan now, so the next file shows your fixes. `rhsa.qualys.scan-after-patch: true
 - Folders the SSH user cannot read are listed, and findings there stay in review. Give the user read access, or set `rhsa.app-scan.as-root: true`, which needs `/bin/sh` in sudoers (full root).
 - An httpd installed from RPM is not judged by its version number, because Red Hat backports fixes. Its RHSA is what counts.
 - WSO2: the update level is read from `updates/config.json` or `updates/product.txt`. **Check this on one of your WSO2 servers first.** If the level cannot be read, the finding stays in review.
-- There is one login (admin). Everyone who has it can patch.
+- Everyone who can sign in can also patch. Limit who may sign in with a WSO2 group. The audit log (**Settings**) names who did what.
 
 ## When something is wrong
 
@@ -251,11 +289,16 @@ scan now, so the next file shows your fixes. `rhsa.qualys.scan-after-patch: true
 | Many servers "No key works" | **Settings, Vault**, Test. Then the public key of the SSH user on one of those servers |
 | "Vulnerable, but the repository has no update" | Sync Satellite or the internal mirror, then patch again |
 | Many vulnerabilities "Needs review" | The file has no Results column, or an application has no fix rule |
+| "Your WSO2 account may not use this app" | The user is in none of the groups under *Who may sign in*. The page **Settings, Sign-in** names the user and the groups WSO2 sent |
+| A long ID instead of the user name, or no Settings for the administrator | WSO2 does not send the user name: tick *Username* in *User Attributes* of the application, sign in again |
+| WSO2 shows "callback / redirect URI mismatch" | The redirect URL in WSO2 must be exactly the one on **Settings, Sign-in**, including http or https and the port |
+| Nobody can sign in with WSO2 | *Use the local administrator account*, then **Settings, Sign-in**, Test |
 | The 3D view stays empty | The browser has no WebGL (often in remote desktops). The flat map shows the same |
 
 ## Before the previous owner leaves
 
-- [ ] Change the admin password in `rhsa-manager.env` and restart
+- [ ] The new administrator is on the list in **Settings, Sign-in**, and the leaver is not
+- [ ] Change the local admin password in `rhsa-manager.env` and restart; it belongs in the team's password safe
 - [ ] New SSH keys and a new Vault secret ID, owned by the team
 - [ ] The team knows who exports the weekly file and who may patch
 - [ ] The source code is in the team's own repository

@@ -33,7 +33,6 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.Principal;
 import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -68,6 +67,7 @@ public class ApiController {
     private final com.rhsa.manager.ingest.FileKinds kinds;
     private final com.rhsa.manager.fleet.ReachService reach;
     private final com.rhsa.manager.alerts.AlertService alerts;
+    private final com.rhsa.manager.login.WsoLogin login;
 
     public ApiController(HostRepository hosts, FindingRepository findings, ManualTaskRepository manual,
                          SshAttemptRepository attempts, JobRunRepository runs, ImportBatchRepository imports,
@@ -77,7 +77,9 @@ public class ApiController {
                          MinaSshConnector ssh, PlacementService placement,
                          com.rhsa.manager.history.HistoryService history,
                          @org.springframework.beans.factory.annotation.Value("${rhsa.demo:false}") boolean demo,
-                         com.rhsa.manager.ingest.FileKinds kinds, com.rhsa.manager.fleet.ReachService reach, com.rhsa.manager.alerts.AlertService alerts) {
+                         com.rhsa.manager.ingest.FileKinds kinds, com.rhsa.manager.fleet.ReachService reach, com.rhsa.manager.alerts.AlertService alerts,
+                         com.rhsa.manager.login.WsoLogin login) {
+        this.login = login;
         this.kinds = kinds;
         this.reach = reach;
         this.alerts = alerts;
@@ -106,7 +108,9 @@ public class ApiController {
     }
 
     @GetMapping("/me")
-    public Map<String, Object> me(Principal p) { return Map.of("user", p.getName(), "demo", demo, "fileKinds", kinds.all()); }
+    public Map<String, Object> me(org.springframework.security.core.Authentication a) {
+        return Map.of("user", a.getName(), "admin", login.isAdmin(a), "wso", a.getPrincipal() instanceof org.springframework.security.oauth2.core.oidc.user.OidcUser, "demo", demo, "fileKinds", kinds.all());
+    }
 
     // ---------------------------------------------------------------- dashboard
 
@@ -269,7 +273,11 @@ public class ApiController {
             }
             audit.record("HOST_GROUP", h.ip, "group=" + h.groupName + (h.groupOverride ? " (manual)" : " (rules)"));
         }
-        if (u.sshMode() != null) sshMode(h, u.sshMode());
+        if (u.sshMode() != null) {
+            // An exception to the rule in the settings, so the same right is needed
+            if (!login.isAdmin(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication())) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an administrator can change how a server is reached");
+            sshMode(h, u.sshMode());
+        }
         if (u.trigram() != null || u.env() != null) {
             String t = PlacementService.trigramName(u.trigram()), e = PlacementService.envName(u.env());
             if (t == null && e == null) {

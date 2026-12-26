@@ -16,7 +16,7 @@ server:
     session:
       timeout: 8h
       cookie:
-        same-site: strict
+        same-site: lax      # strict would lose the session on the way back from the WSO2 login page
         http-only: true
 
 spring:

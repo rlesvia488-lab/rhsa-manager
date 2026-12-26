@@ -34,6 +34,7 @@ Fix rules ────┘      └► match with earlier weeks ─► dashboard,
 | **Trigram and environment** | `fleet/`. By hand > Excel columns > Qualys tags > host name rules |
 | **Available updates** | `updates/`. Reads `check-update` and `updateinfo` |
 | **Vault** | `vault/`. AppRole or token, namespace, KV 1 and 2; SSH keys in memory, database login at the start |
+| **Sign-in** | `login/`. WSO2 Identity Server over OpenID Connect (code flow with PKCE), set at run time, next to one local administrator. `WsoLogin.isAdmin` is asked on every request for the settings; rules in `security/SecurityConfig` |
 | **Live view** | `live/` keeps the open connections in memory; the page polls `/api/live`. `frontend/src/fleet/scene.js` draws it with three.js |
 | **Demo** | `demo/`. `rhsa.demo=true` replaces the SSH connector with simulated servers, which the tests use as well |
 | **Manual checks** | One task per host and reason, closed automatically once the automation succeeds |
@@ -85,10 +86,12 @@ Needs Java 21 (`dnf install java-21-openjdk-headless`).
 
 ```bash
 sudo ./deploy/install.sh
-sudo vi /etc/rhsa-manager/rhsa-manager.env      # admin password, SSH user, key paths
+sudo vi /etc/rhsa-manager/rhsa-manager.env      # local admin password, SSH user, key paths
 sudo systemctl enable --now rhsa-manager
 ```
 Then open `http://<vm>:8080`. For HTTPS, or to serve the pages from nginx with the jar as backend: `sudo ./deploy/install-nginx.sh`.
+
+Sign in as the local administrator and set up WSO2 for everybody else: [HANDOVER.md](HANDOVER.md#sign-in-with-wso2).
 
 The two private keys come from Vault (**Settings**) or from `/opt/rhsa-manager/keys/key1` and `key2`. To patch, the SSH user needs sudo for the
 commands in `deploy/sudoers-rhsa`. Being allowed to run `dnf` through sudo is effectively root, so treat the two private keys

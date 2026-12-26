@@ -140,7 +140,7 @@ class OfflineWeeklyRebuildTest {
     }
 
     @Test @Order(2)
-    @WithMockUser
+    @WithMockUser(roles = "ADMIN")
     void oneRuleSettlesAFindingTypeOnEveryServer() throws Exception {
         mvc.perform(get("/api/rules/missing")).andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].qid", org.hamcrest.Matchers.containsInAnyOrder("731000", "731500")));
@@ -207,7 +207,7 @@ class OfflineWeeklyRebuildTest {
     }
 
     @Test @Order(6)
-    @WithMockUser
+    @WithMockUser(roles = "ADMIN")
     void reportsShowWhatCameBack() throws Exception {
         mvc.perform(get("/api/hosts/" + hostId() + "/history")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.events[?(@.type=='CAME_BACK')].advisory", org.hamcrest.Matchers.hasItem("RHSA-2024:2222")));
@@ -247,7 +247,7 @@ class OfflineWeeklyRebuildTest {
     }
 
     @Test @Order(8)
-    @WithMockUser
+    @WithMockUser(roles = "ADMIN")
     void editedProofIsDetected() throws Exception {
         long id = finding("RHSA-2024:2222").id;
         jdbc.update("update proof_record set verdict = 'FIXED' where finding_id = ? and verdict = 'VULNERABLE'", id);

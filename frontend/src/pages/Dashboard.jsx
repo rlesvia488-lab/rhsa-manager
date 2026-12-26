@@ -23,7 +23,7 @@ export function RematchBars({ r, onPick, active }) {
       <div><h3>No longer in it</h3>{r.previous ? GONE.map(row) : <p className="muted">This is the first file, so there is nothing to compare it with yet.</p>}</div></div>)
 }
 
-export default function Dashboard() {
+export default function Dashboard({ admin }) {
   const [msg, setMsg] = useState(null)
   const [d, error, reload] = useLoad('/api/dashboard', 15000)
   const [r] = useLoad('/api/rematch', 30000)
@@ -50,8 +50,8 @@ export default function Dashboard() {
       <Notice msg={msg} onClose={() => setMsg(null)} />
       <div className="page-head"><h1>Dashboard</h1><span className="muted">{num(s.Hosts)} servers{d.lastImport && ` · newest file ${d.lastImport.fileName}, ${fmt(d.lastImport.importedAt)}`}</span>
         <div className="spacer" /><button onClick={run} disabled={d.jobRunning}>{d.jobRunning ? 'A job is running' : 'Check all servers'}</button></div>
-      {Object.keys(d.catalog).length === 0 && <div className="banner"><span>No Red Hat data loaded. Servers are still checked with dnf/yum and the versions in the Excel file; loading it adds a third, independent check.</span><a href="#settings/redhat">Load it</a></div>}
-      {d.rulesMissing > 0 && <div className="banner"><span>{plural(d.rulesMissing, 'application vulnerability', 'application vulnerabilities')} need a fix version before they can be checked.</span><a href="#settings/redhat">Add rules</a></div>}
+      {admin && Object.keys(d.catalog).length === 0 && <div className="banner"><span>No Red Hat data loaded. Servers are still checked with dnf/yum and the versions in the Excel file; loading it adds a third, independent check.</span><a href="#settings/redhat">Load it</a></div>}
+      {admin && d.rulesMissing > 0 && <div className="banner"><span>{plural(d.rulesMissing, 'application vulnerability', 'application vulnerabilities')} need a fix version before they can be checked.</span><a href="#settings/redhat">Add rules</a></div>}
       <div className="tiles">{tiles.map(([v, label, on, tone]) => <button key={label} className={`tile ${tone || ''}`} onClick={on}><b>{num(v)}</b><span>{label}</span></button>)}</div>
 
       <section className="block">

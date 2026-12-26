@@ -46,8 +46,11 @@ export async function signIn(username, password) {
 }
 
 export async function signOut() {
-  await fetch('/logout', { method: 'POST', credentials: 'same-origin', headers: { 'X-XSRF-TOKEN': csrf() } }).catch(() => {})
-  signedOut()
+  const res = await fetch('/logout', { method: 'POST', credentials: 'same-origin', headers: { 'X-XSRF-TOKEN': csrf() } }).catch(() => null)
+  // Signed in with WSO2: end the session there too, it sends the browser back here
+  const next = res?.status === 200 && (await res.json().catch(() => null))?.next
+  if (next) window.location.assign(next)
+  else signedOut()
 }
 
 export function qs(params) {

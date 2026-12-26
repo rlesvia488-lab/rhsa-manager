@@ -38,7 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-@WithMockUser(username = "alex")
+@WithMockUser(username = "alex", roles = "ADMIN")
 class ThreeFilesTest {
     static final String KERNEL = "RHSA-2099:0001", SSL = "RHSA-2099:0002", SUDO = "RHSA-2099:0003", EXPAT = "RHSA-2099:0004", SSH_IP = "10.9.0.1", NAMED_IP = "10.9.0.2";
     static final LocalDateTime TODAY = LocalDate.now(ZoneOffset.UTC).atStartOfDay();

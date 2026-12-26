@@ -17,9 +17,11 @@ public class AuditService {
         return a == null || a.getName() == null ? "system" : a.getName();
     }
 
-    public void record(String action, String target, String details) {
+    public void record(String action, String target, String details) { recordAs(currentUser(), action, target, details); }
+
+    public void recordAs(String user, String action, String target, String details) {
         AuditEvent e = new AuditEvent();
-        e.username = currentUser();
+        e.username = user;
         e.action = action;
         e.target = target;
         e.details = details == null ? null : details.substring(0, Math.min(details.length(), 4000));

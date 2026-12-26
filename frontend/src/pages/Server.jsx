@@ -15,7 +15,7 @@ const EVENT = {
   UPDATED_ALL: ['All updates installed', 'fixed'],
 }
 
-export default function Server({ id, tab }) {
+export default function Server({ id, tab, admin }) {
   const [msg, setMsg] = useState(null)
   const [sel, setSel] = useState(null)
   const [d, error, reload] = useLoad(`/api/hosts/${id}`, 10000)
@@ -47,7 +47,7 @@ export default function Server({ id, tab }) {
       {tab === 'vulns' && <FindingTable items={d.findings} onPick={setSel} empty="No vulnerability was ever reported for this server" />}
       {tab === 'updates' && <Updates h={h} list={updates || []} />}
       {tab === 'apps' && <Apps h={h} list={d.components} />}
-      {tab === 'access' && <Access h={h} d={d} act={act} run={run} />}
+      {tab === 'access' && <Access h={h} d={d} act={act} run={run} admin={admin} />}
       {sel && <FindingDrawer f={sel} onClose={() => setSel(null)} onSaved={(x) => { setSel(x); reload(); reloadHist(); setMsg({ text: 'Plan saved' }) }} />}
     </div>
   )
@@ -119,7 +119,7 @@ function Apps({ h, list }) {
   )
 }
 
-function Access({ h, d, act, run }) {
+function Access({ h, d, act, run, admin }) {
   const [group, setGroup] = useState(h.groupOverride ? h.groupName : '')
   const [place, setPlace] = useState({ trigram: h.trigram || '', env: h.env || '' })
   const from = { MANUAL: 'set by hand', EXCEL: 'from the weekly file', HOSTNAME: 'from the host name' }[h.placementSource]
@@ -129,7 +129,7 @@ function Access({ h, d, act, run }) {
         ['Qualys agent', h.agentState && `${words(h.agentState)} ${h.agentVersion || ''}`], ['Agent active', fmt(h.agentLogAt)], ['Build', <span className="mono">{h.buildId}</span>]]} />
         <div className="row wrap">{h.accessStatus === 'HOST_KEY_MISMATCH' && <button onClick={() => act(() => api.post(`/api/hosts/${h.id}/accept-host-key`))}>VM was rebuilt: accept its new host key</button>}
           {!h.byHand && <button className="secondary" onClick={() => run('qualys-scan')}>Start Qualys scan</button>}</div>
-        <div className="form"><label>How this server is checked<select value={h.sshMode || ''} onChange={(e) => act(() => api.patch(`/api/hosts/${h.id}`, { sshMode: e.target.value }), 'Saved')}><option value="">By the rule in Settings</option><option value="SSH">Always over SSH</option><option value="MANUAL">Always by a person</option></select></label></div></section>
+        {admin && <div className="form"><label>How this server is checked<select value={h.sshMode || ''} onChange={(e) => act(() => api.patch(`/api/hosts/${h.id}`, { sshMode: e.target.value }), 'Saved')}><option value="">By the rule in Settings</option><option value="SSH">Always over SSH</option><option value="MANUAL">Always by a person</option></select></label></div>}</section>
       <section className="block"><div className="block-head"><h2>Where this server belongs</h2><span className="muted">{from}</span></div>
         <div className="form"><label>Trigram<input value={place.trigram} onChange={(e) => setPlace({ ...place, trigram: e.target.value })} /></label><label>Environment<input value={place.env} onChange={(e) => setPlace({ ...place, env: e.target.value })} /></label>
           <div className="form-btn"><button className="secondary" onClick={() => act(() => api.patch(`/api/hosts/${h.id}`, place), 'Place saved')}>Save place</button></div>

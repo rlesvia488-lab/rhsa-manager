@@ -43,8 +43,20 @@ export default function App() {
   return me ? <Shell me={me} /> : <Login onDone={ask} />
 }
 
+const REASONS = {
+  'not-allowed': 'Your WSO2 account may not use this app. Ask the administrator to add you.', cancelled: 'The WSO2 sign-in was cancelled.',
+  unreachable: 'WSO2 does not answer right now. Try again in a moment.', off: 'Sign-in with WSO2 is turned off.',
+  expired: 'The sign-in took too long. Try again.', failed: 'The WSO2 sign-in did not work. The administrator finds the reason in Settings, Sign-in.',
+}
+
 function Login({ onDone }) {
-  const [err, setErr] = useState('')
+  const [err, setErr] = useState(() => REASONS[new URLSearchParams(window.location.search).get('signin')] || '')
+  const [wso, setWso] = useState(null)
+  const [local, setLocal] = useState(false)
+  useEffect(() => {
+    if (window.location.search) window.history.replaceState(null, '', window.location.pathname + window.location.hash)
+    fetch('/login/options').then((r) => r.json()).then((o) => setWso(!!o.wso)).catch(() => setWso(false))
+  }, [])
   const [busy, setBusy] = useState(false)
   const submit = async (e) => {
     e.preventDefault()
@@ -58,10 +70,13 @@ function Login({ onDone }) {
       <form onSubmit={submit}>
         <h1>RHSA Manager</h1>
         <p>Weekly Qualys file in, patched and proven servers out.</p>
-        <label>User<input name="username" autoComplete="username" autoFocus required /></label>
-        <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
+        {wso && <a className="button" href="/oauth2/authorization/wso2">Sign in with WSO2</a>}
+        {(wso === false || local) && <>
+          <label>User<input name="username" autoComplete="username" autoFocus required /></label>
+          <label>Password<input name="password" type="password" autoComplete="current-password" required /></label></>}
         {err && <div className="error-text" role="alert">{err}</div>}
-        <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        {(wso === false || local) ? <button className={wso ? 'secondary' : ''} disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          : wso && <button type="button" className="link" onClick={() => { setErr(''); setLocal(true) }}>Use the local administrator account</button>}
       </form>
     </div>
   )
@@ -109,12 +124,13 @@ function Shell({ me }) {
   const { page, args, params } = route
   const tab = PARENT[page] || page
   const nav = (p) => PAGES.some(([id]) => id === p)
+  const pages = me.admin ? PAGES : PAGES.filter(([id]) => id !== 'settings')
 
   return (
     <div className="app">
       <nav className="rail" aria-label="Main">
         <div className="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14h4v7H3z" fill="#2fbf8a" /><path d="M10 3h4v18h-4z" fill="#e5533d" /><path d="M17 9h4v12h-4z" fill="#f2c14e" /></svg><span>RHSA<br />Manager</span></div>
-        {PAGES.map(([id, label]) => (
+        {pages.map(([id, label]) => (
           <a key={id} href={`#${id}`} className={tab === id ? 'active' : ''} aria-current={tab === id ? 'page' : undefined} title={label}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[id]} /></svg><span>{label}</span>
             {id === 'alerts' && wrong > 0 && <b className="dot-count" aria-label={`${wrong} open`}>{wrong > 999 ? '999+' : wrong}</b>}
@@ -127,17 +143,18 @@ function Shell({ me }) {
       </nav>
       <main className={page === 'live' ? 'bleed' : ''}>
         {page === 'live' && <Suspense fallback={<div className="loading full">Loading the 3D view</div>}><Fleet demo={me.demo} /></Suspense>}
-        {page === 'dashboard' && <Dashboard />}
+        {page === 'dashboard' && <Dashboard admin={me.admin} />}
         {page === 'rematch' && <Rematch key={args.join('/')} file={args[0]} base={args[1]} group={params.group} kind={params.kind} />}
         {page === 'alerts' && <Alerts params={params} />}
         {page === 'files' && <Files kinds={me.fileKinds} incoming={dropped} onConsumed={() => setDropped(null)} />}
         {page === 'file' && <FileView key={args[0]} id={args[0]} />}
         {page === 'vulns' && <Vulns params={params} kinds={me.fileKinds} />}
         {page === 'servers' && <Servers params={params} />}
-        {page === 'server' && <Server key={args[0]} id={args[0]} tab={args[1] || 'history'} />}
+        {page === 'server' && <Server key={args[0]} id={args[0]} admin={me.admin} tab={args[1] || 'history'} />}
         {page === 'manual' && <Manual params={params} />}
         {page === 'jobs' && <Jobs />}
-        {page === 'settings' && <Settings tab={args[0] || 'vault'} />}
+        {page === 'settings' && !me.admin && <div className="empty-card">Only an administrator can open the settings.</div>}
+        {page === 'settings' && me.admin && <Settings tab={args[0] || 'vault'} />}
         {!nav(page) && !PARENT[page] && <div className="empty-card">This page does not exist. <a href="#dashboard">Open the dashboard</a></div>}
       </main>
       {dragging && !['files', 'settings'].includes(page) && (

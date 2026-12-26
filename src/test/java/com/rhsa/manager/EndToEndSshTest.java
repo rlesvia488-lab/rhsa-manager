@@ -191,7 +191,7 @@ class EndToEndSshTest {
     }
 
     @Test @Order(7)
-    @WithMockUser
+    @WithMockUser(roles = "ADMIN")
     void dashboardWorksWhenLoggedIn() throws Exception {
         mvc.perform(get("/api/dashboard")).andExpect(status().isOk());
         mvc.perform(get("/api/findings?status=NEEDS_REVIEW")).andExpect(status().isOk());
@@ -209,7 +209,7 @@ class EndToEndSshTest {
     @Autowired ImportBatchRepository batches;
 
     @Test @Order(8)
-    @WithMockUser
+    @WithMockUser(roles = "ADMIN")
     void secondWeekIsTrackedAndComparable() throws Exception {
         ImportBatch week1 = batches.findFirstByOrderByImportedAtDesc().orElseThrow();
         assertThat(occurrences.countByBatchId(week1.id)).isEqualTo(4);

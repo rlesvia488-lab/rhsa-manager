@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-@WithMockUser
+@WithMockUser(roles = "ADMIN")
 class WeeklyRematchTest {
     static final String KERNEL = "RHSA-2026:41235", SSL = "RHSA-2026:58563", GLIB = "RHSA-2026:51183", SUDO = "RHSA-2026:60001", IP = "10.0.0.1";
     static final LocalDateTime TODAY = LocalDate.now(ZoneOffset.UTC).atStartOfDay();
