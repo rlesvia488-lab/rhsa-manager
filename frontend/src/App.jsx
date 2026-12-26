@@ -44,18 +44,20 @@ export default function App() {
 }
 
 const REASONS = {
-  'not-allowed': 'Your WSO2 account may not use this app. Ask the administrator to add you.', cancelled: 'The WSO2 sign-in was cancelled.',
+  'not-allowed': 'This WSO2 account may not use this app. Ask the administrator to add it.', cancelled: 'The WSO2 sign-in was cancelled.',
   unreachable: 'WSO2 does not answer right now. Try again in a moment.', off: 'Sign-in with WSO2 is turned off.',
   expired: 'The sign-in took too long. Try again.', failed: 'The WSO2 sign-in did not work. The administrator finds the reason in Settings, Sign-in.',
 }
 
 function Login({ onDone }) {
-  const [err, setErr] = useState(() => REASONS[new URLSearchParams(window.location.search).get('signin')] || '')
+  const [why] = useState(() => new URLSearchParams(window.location.search).get('signin'))
+  const [err, setErr] = useState(REASONS[why] || '')
+  const [refused, setRefused] = useState('')
   const [wso, setWso] = useState(null)
   const [local, setLocal] = useState(false)
   useEffect(() => {
     if (window.location.search) window.history.replaceState(null, '', window.location.pathname + window.location.hash)
-    fetch('/login/options').then((r) => r.json()).then((o) => setWso(!!o.wso)).catch(() => setWso(false))
+    fetch('/login/options').then((r) => r.json()).then((o) => { setWso(!!o.wso); if (why === 'not-allowed') setRefused(o.refused) }).catch(() => setWso(false))
   }, [])
   const [busy, setBusy] = useState(false)
   const submit = async (e) => {
@@ -74,7 +76,8 @@ function Login({ onDone }) {
         {(wso === false || local) && <>
           <label>User<input name="username" autoComplete="username" autoFocus required /></label>
           <label>Password<input name="password" type="password" autoComplete="current-password" required /></label></>}
-        {err && <div className="error-text" role="alert">{err}</div>}
+        {err && <div className="error-text" role="alert">{refused && <>You are signed in to WSO2 as <b>{refused}</b>. </>}{err}</div>}
+        {wso && why === 'not-allowed' && <a className="button secondary" href="/oauth2/authorization/wso2?other=1">Use another WSO2 account</a>}
         {(wso === false || local) ? <button className={wso ? 'secondary' : ''} disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
           : wso && <button type="button" className="link" onClick={() => { setErr(''); setLocal(true) }}>Use the local administrator account</button>}
       </form>
@@ -142,14 +145,14 @@ function Shell({ me }) {
         </div>
       </nav>
       <main className={page === 'live' ? 'bleed' : ''}>
-        {page === 'live' && <Suspense fallback={<div className="loading full">Loading the 3D view</div>}><Fleet demo={me.demo} /></Suspense>}
+        {page === 'live' && <Suspense fallback={<div className="loading full">Loading the 3D view</div>}><Fleet admin={me.admin} /></Suspense>}
         {page === 'dashboard' && <Dashboard admin={me.admin} />}
         {page === 'rematch' && <Rematch key={args.join('/')} file={args[0]} base={args[1]} group={params.group} kind={params.kind} />}
         {page === 'alerts' && <Alerts params={params} />}
         {page === 'files' && <Files kinds={me.fileKinds} incoming={dropped} onConsumed={() => setDropped(null)} />}
         {page === 'file' && <FileView key={args[0]} id={args[0]} />}
         {page === 'vulns' && <Vulns params={params} kinds={me.fileKinds} />}
-        {page === 'servers' && <Servers params={params} />}
+        {page === 'servers' && <Servers params={params} admin={me.admin} />}
         {page === 'server' && <Server key={args[0]} id={args[0]} admin={me.admin} tab={args[1] || 'history'} />}
         {page === 'manual' && <Manual params={params} />}
         {page === 'jobs' && <Jobs />}

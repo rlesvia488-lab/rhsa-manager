@@ -63,6 +63,10 @@ class ThreeFilesTest {
     static void props(DynamicPropertyRegistry r) throws Exception {
         Path tmp = Files.createTempDirectory("rhsa-three");
         r.add("rhsa.data-dir", tmp::toString);
+        // A second patch group, for the servers of one trigram
+        r.add("rhsa.patch.groups[0].name", () -> "nightly");
+        r.add("rhsa.patch.groups[0].trigram", () -> "AUT");
+        r.add("rhsa.patch.groups[1].name", () -> "default");
         r.add("rhsa.inbox-dir", () -> tmp.resolve("inbox").toString());
         r.add("rhsa.report-dir", () -> tmp.resolve("reports").toString());
         r.add("spring.datasource.url", () -> System.getProperty("test.db3", "jdbc:h2:mem:three"));
@@ -216,6 +220,20 @@ class ThreeFilesTest {
         assertThat(tasks.findAll()).noneMatch(t -> t.status.isActive());
         mvc.perform(put("/api/settings/access").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"named\":false,\"byHand\":[\"bad name!\"],\"ssh\":[]}")).andExpect(status().isBadRequest());
         mvc.perform(patch("/api/hosts/" + hosts.findByIp(NAMED_IP).orElseThrow().id).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"sshMode\":\"MANUAL\"}")).andExpect(jsonPath("$.accessStatus").value("MANUAL_ONLY"));
+    }
+
+    @Test @Order(10)
+    void onlyAnAdministratorDecidesWhatIsPatched() throws Exception {
+        var team = org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user("maria").roles("USER");
+        long id = hosts.findByIp(SSH_IP).orElseThrow().id;
+        for (String body : List.of("{\"groupName\":\"nightly\"}", "{\"sshMode\":\"SSH\"}", "{\"trigram\":\"AUT\",\"env\":\"DEV\"}"))
+            mvc.perform(patch("/api/hosts/" + id).with(team).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/hosts/patch").with(team).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"hostIds\":[" + id + "]}")).andExpect(status().isForbidden());
+        Host h = hosts.findByIp(SSH_IP).orElseThrow();
+        assertThat(h.groupName).isNotEqualTo("nightly");
+        assertThat(h.trigram).as("rolled back").isNotEqualTo("AUT");
+        mvc.perform(patch("/api/hosts/" + id).with(team).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"trigram\":\"XYZ\",\"env\":\"DEV\"}")).andExpect(status().isOk());
+        mvc.perform(patch("/api/hosts/" + id).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"trigram\":\"AUT\",\"env\":\"DEV\"}")).andExpect(jsonPath("$.groupName").value("nightly"));
     }
 
     private org.springframework.test.web.servlet.ResultActions manual(long id, String body) throws Exception {

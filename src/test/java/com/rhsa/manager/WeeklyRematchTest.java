@@ -176,11 +176,12 @@ class WeeklyRematchTest {
     }
 
     @Test @Order(6)
-    void allUpdatesCanBeInstalledAtOnce() {
+    void allSecurityFixesCanBeInstalledAtOnceButNoOrdinaryUpdate() {
         HostWorker.Outcome o = worker.patch(host().id, true, true);
         assertThat(o.message()).contains("reboot scheduled");
         worker.verify(host().id);
-        assertThat(host().updatesTotal).isZero();
+        assertThat(host().updatesSecurity).isZero();
+        assertThat(host().updatesTotal).as("the ordinary update of bash stays").isEqualTo(1);
         assertThat(finding(SUDO).status).isEqualTo(FindingStatus.PATCHED_VERIFIED);
         assertThat(finding(SSL).status).isEqualTo(FindingStatus.PATCH_FAILED); // the repository still lacks it, and the app says so
     }

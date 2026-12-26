@@ -33,6 +33,9 @@ public class ManualService {
         };
     }
 
+    /** True while a server that lost something after patching waits for a person */
+    public boolean stoppedByPatch() { return repo.existsByReasonAndStatusInAndDetailsStartingWith(ManualReason.PATCH_FAILED, ACTIVE, com.rhsa.manager.verify.HostWorker.TROUBLE); }
+
     /** Servers with at least one open task */
     public long servers() { return repo.countServers(ACTIVE); }
 

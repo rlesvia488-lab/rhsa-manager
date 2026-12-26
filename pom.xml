@@ -13,7 +13,7 @@
 
     <groupId>com.rhsa</groupId>
     <artifactId>rhsa-manager</artifactId>
-    <version>3.1.1</version>
+    <version>3.2.0</version>
     <name>rhsa-manager</name>
     <description>RHSA vulnerability verification, patching and reporting for RHEL fleets</description>
 

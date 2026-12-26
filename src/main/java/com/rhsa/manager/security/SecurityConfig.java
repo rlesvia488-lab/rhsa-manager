@@ -52,6 +52,7 @@ public class SecurityConfig {
         http
                 // The page itself (HTML, JavaScript, fonts) holds no data and includes the login form. All data is behind /api.
                 .authorizeHttpRequests(a -> a
+                        .requestMatchers("/api/hosts/patch").access((who, c) -> new AuthorizationDecision(wso.isAdmin(who.get())))
                         // Everything on the Settings page
                         .requestMatchers("/api/settings/**", "/api/catalog/**", "/api/rules/**", "/api/audit/**").access((who, c) -> new AuthorizationDecision(wso.isAdmin(who.get())))
                         .requestMatchers("/api/**").access((who, c) -> new AuthorizationDecision(wso.mayUse(who.get())))

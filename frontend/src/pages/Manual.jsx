@@ -10,7 +10,7 @@ const HELP = {
   NO_SUDO: 'Logged in, but passwordless sudo is not allowed for the service user.',
   HOST_KEY_MISMATCH: 'The server shows a different SSH host key. That is normal after a rebuild, but it could also be another machine. Confirm the VM was rebuilt, then accept the new key.',
   VERIFY_FAILED: 'The installed packages could not be read, or dnf/yum failed while listing advisories.',
-  PATCH_FAILED: 'The patch command failed, or the internal repository does not have the fixed version yet.',
+  PATCH_FAILED: 'The patch was refused as too risky, failed, or stopped something on the server. The details say which. Closing this task lets automatic patching go on.',
   ADVISORY_UNKNOWN: 'It is not known which version fixes these. Load the current Red Hat data file in Settings, or export the weekly file with the Results column.',
   UNSUPPORTED_OS: 'Not a supported RHEL release.',
 }

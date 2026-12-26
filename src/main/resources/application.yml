@@ -138,13 +138,17 @@ rhsa:
     installed-security-yum: "sudo -n yum -q updateinfo list security installed"
     check-update-dnf: "sudo -n dnf -q check-update"
     check-update-yum: "sudo -n yum -q check-update"
-    update-all-dnf: "sudo -n dnf -y upgrade"
-    update-all-yum: "sudo -n yum -y update"
-    patch-dnf: "sudo -n dnf -y upgrade-minimal {advisories}"
+    # Patching installs security fixes only. Each command first runs as a dry run (-y becomes --assumeno).
+    security-all-dnf: "sudo -n dnf -y upgrade-minimal --security --setopt=install_weak_deps=False"
+    security-all-yum: "sudo -n yum -y update-minimal --security"
+    patch-dnf: "sudo -n dnf -y upgrade-minimal --setopt=install_weak_deps=False {advisories}"
     patch-yum: "sudo -n yum -y update-minimal {advisories}"
-    patch-packages-dnf: "sudo -n dnf -y upgrade {packages}"
+    # Only when the repository has no advisory data. {packages} are exact versions, for example openssl-3.0.7-25.el9_3
+    patch-packages-dnf: "sudo -n dnf -y upgrade --setopt=install_weak_deps=False {packages}"
     patch-packages-yum: "sudo -n yum -y update {packages}"
     qualys-scan: "sudo -n /usr/local/qualys/cloud-agent/bin/cloudagentctl.sh action=demand type=vm"
+    services: "systemctl list-units --type=service --all --no-legend --no-pager"
+    ports: "ss -ltn"
     needs-restarting: "sudo -n needs-restarting -r"
     reboot: "sudo -n shutdown -r +1 'RHSA Manager: reboot after security patching'"
 
@@ -156,6 +160,12 @@ rhsa:
     max-hosts-per-wave: 100
     # Do not attempt the same host again within this many hours if the patch failed
     retry-after-hours: 12
+    # Packages the app must never change, * stands for anything. A patch that would change one is left to a person.
+    # For example: ["redhat-release*", "java-*", "httpd*", "postgresql*"]
+    never-touch: ["redhat-release*"]
+    timeout-minutes: 60
+    # Services get this long to come back before the app compares them with before the patch
+    settle-seconds: 20
     groups:
       - name: default
         auto-patch: false

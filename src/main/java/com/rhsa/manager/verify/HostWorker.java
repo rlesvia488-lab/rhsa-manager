@@ -11,6 +11,8 @@ import com.rhsa.manager.ingest.QualysCsvParser;
 import com.rhsa.manager.live.LiveTracker;
 import com.rhsa.manager.manual.ManualService;
 import com.rhsa.manager.patch.PatchGroups;
+import com.rhsa.manager.patch.PatchPlan;
+import com.rhsa.manager.patch.ServiceWatch;
 import com.rhsa.manager.proof.ProofRecord;
 import com.rhsa.manager.proof.ProofService;
 import com.rhsa.manager.repo.FindingRepository;
@@ -73,6 +75,7 @@ public class HostWorker {
     private final AppProperties.Commands cmd;
     private final AppProperties.Verify verifyCfg;
     private final AppProperties.Qualys qualysCfg;
+    private final AppProperties.Patch patchCfg;
     private final Duration commandTimeout;
     private final TransactionTemplate tx;
     private final LiveTracker live;
@@ -105,6 +108,7 @@ public class HostWorker {
         this.cmd = props.getCommands();
         this.verifyCfg = props.getVerify();
         this.qualysCfg = props.getQualys();
+        this.patchCfg = props.getPatch();
         this.commandTimeout = Duration.ofSeconds(props.getSsh().getCommandTimeoutSeconds());
         this.tx = tx;
     }
@@ -161,27 +165,34 @@ public class HostWorker {
 
     // ------------------------------------------------------------------ patch
 
-    /**
-     * Patches the RHSAs that the scan reported and the server still offers, then checks again.
-     * Reboots only if allowReboot and the server says a reboot is needed.
-     */
-    public Outcome patch(Long hostId, boolean allowReboot) { return patch(hostId, allowReboot, false); }
+    /** First words of a manual task about a server that lost something while it was patched. Automatic patching waits until it is closed. */
+    public static final String TROUBLE = "SOMETHING STOPPED WORKING AFTER PATCHING";
 
-    /** all = install every update dnf/yum offers, not only the reported RHSAs. */
-    public Outcome patch(Long hostId, boolean allowReboot, boolean all) {
+    /** Patches the reported RHSAs, then checks again. Reboots only if allowReboot and the server says a reboot is needed. */
+    public Outcome patch(Long hostId, boolean allowReboot) { return patch(hostId, allowReboot, false, false); }
+
+    public Outcome patch(Long hostId, boolean allowReboot, boolean all) { return patch(hostId, allowReboot, all, false); }
+
+    /**
+     * Installs security fixes and nothing else: by advisory, or at exactly the fixed version when the repository has no advisory data.
+     * A dry run comes first. If that would remove, replace or downgrade anything, nothing is installed and a person decides.
+     * all = every security fix the repository has, not only the reported RHSAs. test = stop after the dry run.
+     */
+    public Outcome patch(Long hostId, boolean allowReboot, boolean all, boolean test) {
         Outcome person = byHand(hostId);
         if (person != null) return person;
         Host host = hosts.findById(hostId).orElseThrow();
-        tx.executeWithoutResult(t -> hosts.findById(hostId).ifPresent(h -> h.lastPatchAttemptAt = Instant.now()));
+        if (!test) tx.executeWithoutResult(t -> hosts.findById(hostId).ifPresent(h -> h.lastPatchAttemptAt = Instant.now()));
         AccessResult a = access.open(host);
         if (a.status() != AccessStatus.OK) return noAccess(host, a);
 
+        boolean installing = false; // from here on something may have changed on the server
         try (RemoteSession s = a.session()) {
             HostState before = readState(hostId, s, a.keyName(), true);
             apply(hostId, before, null);
 
-            // Two ways to patch: by advisory when the repository knows it, otherwise by the names of the outdated packages.
-            Set<String> byAdvisory = new TreeSet<>(), byPackage = new TreeSet<>(), packages = new TreeSet<>();
+            Set<String> byAdvisory = new TreeSet<>(), byPackage = new TreeSet<>();
+            Map<String, Evr> packages = new TreeMap<>();
             tx.executeWithoutResult(t -> {
                 for (Finding f : findings.findByHost(hosts.findById(hostId).orElseThrow())) {
                     if (!f.isRhsa() || (f.status != FindingStatus.OPEN && f.status != FindingStatus.PATCH_FAILED)) continue;
@@ -191,8 +202,12 @@ public class HostWorker {
                         byAdvisory.add(id);
                     } else {
                         Decision d = decide(f, before);
-                        List<String> names = d.outdatedPackages().stream().filter(n -> PACKAGE_NAME.matcher(n).matches()).toList();
-                        if (!names.isEmpty()) { byPackage.add(id); packages.addAll(names); }
+                        for (String n : d.outdatedPackages()) {
+                            Evr need = neededVersion(n, d.detail());
+                            if (need == null || !PACKAGE_NAME.matcher(n).matches()) continue;
+                            byPackage.add(id);
+                            packages.merge(n, need, (x, y) -> Evr.compare(x, y) >= 0 ? x : y);
+                        }
                     }
                 }
             });
@@ -202,41 +217,101 @@ public class HostWorker {
                 setPatchResult(hostId, "nothing to patch");
                 return new Outcome(hostId, host.ip, "NOTHING_TO_PATCH", "no reported RHSA is still applicable");
             }
+            if (all && before.available() == null) {
+                String why = "the repository does not say which updates are security fixes, so nothing was installed. Patch the reported vulnerabilities instead";
+                setPatchResult(hostId, "NOT DONE: " + why);
+                return new Outcome(hostId, host.ip, "PATCH_BLOCKED", why);
+            }
 
             boolean dnf = before.major() >= 8;
             List<String> commands = new ArrayList<>();
-            if (all) commands.add(dnf ? cmd.getUpdateAllDnf() : cmd.getUpdateAllYum());
+            if (all) commands.add(dnf ? cmd.getSecurityAllDnf() : cmd.getSecurityAllYum());
             if (!byAdvisory.isEmpty()) {
                 String advisories = byAdvisory.stream().map(id -> "--advisory=" + id).collect(Collectors.joining(" "));
                 commands.add((dnf ? cmd.getPatchDnf() : cmd.getPatchYum()).replace("{advisories}", advisories));
             }
             if (!packages.isEmpty()) {
-                commands.add((dnf ? cmd.getPatchPackagesDnf() : cmd.getPatchPackagesYum()).replace("{packages}", String.join(" ", packages)));
+                String exact = packages.entrySet().stream().map(e -> e.getKey() + "-" + e.getValue().version() + (e.getValue().release() == null ? "" : "-" + e.getValue().release()))
+                        .filter(x -> PACKAGE_NAME.matcher(x.replaceAll("[~^]", "")).matches()).collect(Collectors.joining(" "));
+                // Without a name the command would upgrade everything
+                if (!exact.isBlank()) commands.add((dnf ? cmd.getPatchPackagesDnf() : cmd.getPatchPackagesYum()).replace("{packages}", exact));
             }
-            log.info("Patching {}: {} advisories, {} packages by name", host.ip, toPatch.size(), packages.size());
+
+            // 1. Dry run
             StringBuilder output = new StringBuilder();
+            List<String> run = new ArrayList<>(), changes = new ArrayList<>(), dangers = new ArrayList<>();
             for (String patchCmd : commands) {
-                live.step(hostId, all ? "Installing all updates" : "Installing " + toPatch.size() + " fixes");
-                CommandResult r = s.exec(patchCmd, commandTimeout);
+                live.step(hostId, "Dry run, nothing is changed");
+                String dry = patchCmd.replaceFirst(" -y ", " --assumeno ");
+                if (dry.equals(patchCmd)) return refused(host, "the patch command in the configuration has no -y, so no dry run is possible: " + patchCmd, "", test);
+                CommandResult r = s.exec("export LC_ALL=C; " + dry, commandTimeout);
+                PatchPlan plan = r.timedOut() ? null : PatchPlan.parse(r.stdout() + "\n" + r.stderr(), patchCfg.getNeverTouch());
+                output.append(r.describe(dry, 5000)).append('\n');
+                if (plan == null || plan.state() == PatchPlan.State.UNREADABLE) {
+                    String err = r.timedOut() ? "no answer in time" : tail(r.stderr().isBlank() ? r.stdout() : r.stderr(), 1500);
+                    if (!test) {
+                        markPatchFailed(hostId, toPatch, "the dry run failed, nothing was installed", output.toString(), serverLine(host, before));
+                        manual.open(host, ManualReason.PATCH_FAILED, "The dry run failed, so nothing was installed.\n" + r.describe(dry, 3500));
+                    }
+                    setPatchResult(hostId, (test ? "TEST FAILED: " : "FAILED: ") + "the dry run failed, nothing was installed: " + err);
+                    return new Outcome(hostId, host.ip, "PATCH_FAILED", "dry run failed, nothing was installed: " + cut(err, 300));
+                }
+                changes.addAll(plan.changes());
+                dangers.addAll(plan.dangers());
+                if (plan.state() == PatchPlan.State.READY) run.add(patchCmd);
+            }
+            if (!dangers.isEmpty()) return refused(host, String.join("; ", dangers), String.join("\n", changes), test);
+            if (test) {
+                String would = changes.isEmpty() ? "TEST: the repository has none of these fixes, so nothing would be installed"
+                        : "TEST: nothing was installed. Patching would change " + changes.size() + " packages and remove none: " + String.join(", ", changes);
+                setPatchResult(hostId, would);
+                return new Outcome(hostId, host.ip, "TEST_OK", cut(would, 400));
+            }
+
+            // 2. Install. The command keeps running on the server even when the connection breaks, so it never stops half way.
+            ServiceWatch was = watch(s);
+            for (String patchCmd : run) {
+                log.info("Patching {}: {}", host.ip, patchCmd);
+                live.step(hostId, "Installing " + changes.size() + " security fixes");
+                installing = true;
+                CommandResult r = s.exec("export LC_ALL=C; f=$(mktemp) || exit 1; nohup " + patchCmd + " > \"$f\" 2>&1 < /dev/null; r=$?; cat \"$f\"; rm -f \"$f\"; exit $r",
+                        Duration.ofMinutes(patchCfg.getTimeoutMinutes()));
                 output.append(r.describe(patchCmd, 5000)).append('\n');
                 if (!r.ok()) {
-                    String detail = r.describe(patchCmd, 3500);
+                    String detail = r.describe(patchCmd, 3300);
                     String err = tail(r.stderr().isBlank() ? r.stdout() : r.stderr(), 1500);
                     markPatchFailed(hostId, toPatch, "patch command failed", output.toString(), serverLine(host, before));
+                    if (r.timedOut()) return trouble(host, "the patch command did not end in " + patchCfg.getTimeoutMinutes() + " minutes. It may still be running on the server: look before you start anything", detail);
+                    ServiceWatch now = watch(s);
+                    List<String> lost = was == null || now == null ? List.of() : was.lostIn(now);
+                    if (!lost.isEmpty()) return trouble(host, String.join("; ", lost), detail);
                     setPatchResult(hostId, "FAILED: " + err);
                     manual.open(host, ManualReason.PATCH_FAILED, detail);
                     return new Outcome(hostId, host.ip, "PATCH_FAILED", tail(r.stderr() + r.stdout(), 300));
                 }
             }
-            recordPatch(hostId, toPatch, output.toString(), serverLine(host, before));
-            if (all) {
+
+            // 3. Does everything that ran before still run?
+            live.step(hostId, "Checking that everything still runs");
+            ServiceWatch now = was == null ? null : watch(s);
+            List<String> lost = now == null ? List.of() : was.lostIn(now);
+            if (!lost.isEmpty()) {
+                Thread.sleep(patchCfg.getSettleSeconds() * 1000L); // services that were restarted need a moment
+                now = watch(s);
+                lost = now == null ? lost : was.lostIn(now);
+            }
+            String services = was == null || now == null ? "services could not be compared" : lost.isEmpty() ? "all " + was.running().size() + " services and " + was.ports().size() + " ports still work" : "LOST: " + String.join("; ", lost);
+            output.append("Services and ports before and after: ").append(services).append('\n');
+            if (!run.isEmpty()) recordPatch(hostId, toPatch, output.toString(), serverLine(host, before));
+            if (all && !run.isEmpty()) {
                 HistoryService.Log l = history.log(Instant.now());
-                l.host(HostEvent.Type.UPDATED_ALL, hostId, (before.updates() == null ? "All" : before.updates().size()) + " available updates installed");
+                l.host(HostEvent.Type.UPDATED_ALL, hostId, "All available security fixes installed, " + changes.size() + " packages");
                 tx.executeWithoutResult(t -> history.save(l));
             }
 
             HostState after = readState(hostId, s, a.keyName(), true);
             Map<String, Integer> counts = apply(hostId, after, "patched by RHSA Manager");
+            if (!lost.isEmpty()) return trouble(host, String.join("; ", lost), "Changed: " + String.join(", ", changes)); // and no reboot
 
             // The command succeeded but the old version is still there: the internal repository does not have the fix yet.
             Set<String> still = tx.execute(t -> findings.findByHost(hosts.findById(hostId).orElseThrow()).stream()
@@ -247,9 +322,9 @@ public class HostWorker {
             } else {
                 Set<String> ids = still.stream().map(x -> x.substring(0, x.indexOf(' '))).collect(Collectors.toSet());
                 markPatchFailed(hostId, ids, "the server's repository does not offer the fixed version", null, null);
-                manual.open(host, ManualReason.PATCH_FAILED, "The patch command finished, but these are still not fixed because the server's "
-                        + "repository does not offer the needed version. Sync the repository (Satellite / internal mirror), then patch again:\n"
-                        + String.join("\n", still));
+                manual.open(host, ManualReason.PATCH_FAILED, "These are still not fixed because the server's repository does not offer exactly the fixed version. "
+                        + "Sync the repository (Satellite / internal mirror), then patch again. If it only has an even newer version, a person decides: the app installs "
+                        + "security fixes, not general upgrades.\n" + String.join("\n", still));
             }
 
             String rebootNote = "";
@@ -267,17 +342,52 @@ public class HostWorker {
                 CommandResult q = s.exec(cmd.getQualysScan(), SHORT);
                 rebootNote += q.ok() ? "; Qualys scan started" : "; Qualys scan could not be started: " + tail(q.stderr() + q.stdout(), 200);
             }
-            String msg = "patched " + (toPatch.size() - still.size()) + " of " + toPatch.size() + " advisories; " + summary(counts) + rebootNote;
+            String msg = "patched " + (toPatch.size() - still.size()) + " of " + toPatch.size() + " advisories; " + summary(counts) + "; " + services + rebootNote;
             setPatchResult(hostId, (still.isEmpty() ? "OK: " : "PARTLY: ") + msg);
             return new Outcome(hostId, host.ip, still.isEmpty() ? "PATCHED" : "PATCH_INCOMPLETE", msg);
         } catch (StepFailed e) {
+            if (installing) return trouble(host, "the server could not be checked after patching: " + cut(e.getMessage(), 500), "");
             return failed(host, e);
         } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             log.warn("Patch failed on {}", host.ip, e);
+            if (installing) return trouble(host, "the connection broke while the fixes were being installed, or right after: " + e
+                    + ". The installation goes on without the connection: look at the server", "");
+            if (test) return new Outcome(hostId, host.ip, "PATCH_FAILED", "test failed, nothing was installed: " + e);
             manual.open(host, ManualReason.PATCH_FAILED, "error: " + e);
             setPatchResult(hostId, "FAILED: " + e);
             return new Outcome(hostId, host.ip, "PATCH_FAILED", e.toString());
         }
+    }
+
+    /** The fixed version of one package, from the comparison of installed and needed versions. */
+    private static Evr neededVersion(String name, String detail) {
+        Matcher m = Pattern.compile("(?m)^TOO OLD " + Pattern.quote(name) + "-\\S+  needs (\\S+) or newer").matcher(detail);
+        Evr best = null;
+        while (m.find()) { Evr v = Evr.parse(m.group(1)); if (best == null || Evr.compare(v, best) > 0) best = v; }
+        return best;
+    }
+
+    private ServiceWatch watch(RemoteSession s) throws java.io.IOException {
+        CommandResult units = s.exec(cmd.getServices(), SHORT), ports = s.exec(cmd.getPorts(), SHORT);
+        return units.timedOut() || ports.timedOut() ? null : ServiceWatch.parse(units.ok() ? units.stdout() : "", ports.ok() ? ports.stdout() : "");
+    }
+
+    /** The dry run showed something risky: nothing was installed. */
+    private Outcome refused(Host host, String why, String others, boolean test) {
+        setPatchResult(host.id, (test ? "TEST: patching would be refused, because it " : "NOT DONE, nothing was installed, because it ") + why);
+        if (!test) manual.open(host, ManualReason.PATCH_FAILED, "Nothing was installed. The dry run showed that patching " + why.replace("; ", ";\n")
+                + "\nThe app only puts security fixes in place of installed packages. A person has to decide and patch this server by hand."
+                + (others.isBlank() ? "" : "\n\nThe rest of the patch would be:\n" + others));
+        return new Outcome(host.id, host.ip, "PATCH_BLOCKED", "nothing was installed: " + cut(why, 300));
+    }
+
+    /** Something broke. The run stops at this server and automatic patching waits for a person. */
+    private Outcome trouble(Host host, String what, String detail) {
+        setPatchResult(host.id, "PROBLEM AFTER PATCHING: " + what);
+        manual.open(host, ManualReason.PATCH_FAILED, TROUBLE + ": " + what + ".\nNo reboot was made, and no other server is patched until a person looked at this one and closed this task.\n"
+                + "To see what was installed: dnf history info last (RHEL 7: yum history info). To take it back: dnf history undo last, if the repository still has the old versions.\n" + detail);
+        return new Outcome(host.id, host.ip, "PATCH_TROUBLE", cut(what, 400));
     }
 
     /** Asks the Qualys agent on the server to scan now. The results go to the Qualys platform and arrive with the next CSV. */

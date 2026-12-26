@@ -12,7 +12,7 @@ const tone = (s) => (FIXED.includes(s) ? 'fixed' : s === 'PATCHED_PENDING_REBOOT
 const EVENT = {
   REPORTED: ['Reported in the file', 'open'], BACK_IN_FILE: ['Back in the file', 'open'], GONE_FROM_FILE: ['Gone from the file', 'exception'], FIXED: ['Fixed', 'fixed'], PENDING_REBOOT: ['Installed, needs a reboot', 'reboot'],
   PATCHED: ['Patched', 'fixed'], PATCH_FAILED: ['Patch failed', 'open'], CAME_BACK: ['Came back', 'open'], DECISION: ['Decision', 'review'], REBUILT: ['VM rebuilt', 'live'], CHECKED_BY_HAND: ['Fixed by hand', 'fixed'], ACCESS_LOST: ['Access lost', 'open'], ACCESS_OK: ['Access works again', 'fixed'],
-  UPDATED_ALL: ['All updates installed', 'fixed'],
+  UPDATED_ALL: ['Security fixes installed', 'fixed'],
 }
 
 export default function Server({ id, tab, admin }) {
@@ -25,9 +25,9 @@ export default function Server({ id, tab, admin }) {
   if (!d) return <Loading error={error} />
   const h = d.host, wrong = (alerts || []).filter((a) => a.status === 'OPEN')
   const act = async (f, text) => { try { const r = await f(); setMsg({ text: text || r?.message }); reload() } catch (e) { setMsg({ error: true, text: e.message }) } }
-  const run = (what, all) => {
-    if (what === 'patch' && !window.confirm(`${all ? 'Install every available update' : 'Patch the reported vulnerabilities'} on ${h.hostname || h.ip} now? This ignores the maintenance window.`)) return
-    act(() => api.post(`/api/hosts/${what}`, { hostIds: [h.id], all: !!all }))
+  const run = (what, all, test) => {
+    if (what === 'patch' && !test && !window.confirm(`${all ? 'Install all security fixes the repository has' : 'Patch the reported vulnerabilities'} on ${h.hostname || h.ip} now? Only security fixes are installed, after a dry run. If it would remove or downgrade anything, nothing is installed. This ignores the maintenance window. The VM reboots only if it needs to and its patch group allows it.`)) return
+    act(() => api.post(`/api/hosts/${what}`, { hostIds: [h.id], all: !!all, test: !!test }))
   }
   const pick = (fid) => setSel(d.findings.find((f) => f.id === fid) || null)
   const open = d.findings.filter((f) => ['OPEN', 'PATCH_FAILED'].includes(f.status)).length
@@ -36,10 +36,11 @@ export default function Server({ id, tab, admin }) {
       <Notice msg={msg} onClose={() => setMsg(null)} />
       <a className="back" href="#servers">Servers</a>
       <div className="page-head"><h1>{h.hostname || h.ip}</h1><Place trigram={h.trigram} env={h.env} /><Badge value={h.accessStatus} /><div className="spacer" />
-        {h.byHand ? <button onClick={() => go('manual', { q: h.ip })}>Open the manual check</button> : <><button className="secondary" onClick={() => run('verify')}>Check now</button><button onClick={() => run('patch')}>Patch reported</button><button className="secondary" onClick={() => run('patch', true)}>Install all updates</button></>}</div>
+        {h.byHand ? <button onClick={() => go('manual', { q: h.ip })}>Open the manual check</button> : <><button className="secondary" onClick={() => run('verify')}>Check now</button>{admin && <><button className="secondary" title="Shows what patching would change. Nothing is installed." onClick={() => run('patch', false, true)}>Dry run</button><button onClick={() => run('patch')}>Patch reported</button><button className="secondary" title="Every security fix the repository has. No other updates." onClick={() => run('patch', true)}>All security fixes</button></>}</>}</div>
       {h.byHand && <p className="hint-box">{h.byHand}. The app never connects to it: a person logs in and closes the check.</p>}
       <Facts items={[['IP', <span className="mono">{h.ip}</span>], ['Application', h.application], ['System', shortOs(h.osRelease || h.os)], ['Kernel', <span className="mono">{h.kernel}</span>], ['Last checked', ago(h.lastCheckAt)],
         ['Reboot needed', h.rebootRequired == null ? 'Unknown' : h.rebootRequired ? 'Yes' : 'No'], ['Rebuilt', h.rebuiltAt ? fmt(h.rebuiltAt) : 'Not seen'], h.decom && ['Decommissioning', h.decom], h.internetFacing != null && ['Internet facing', h.internetFacing ? 'Yes' : 'No']]} />
+      {/^(TEST|NOT DONE|PROBLEM)/.test(h.lastPatchResult || '') && <p className={h.lastPatchResult.startsWith('PROBLEM') ? 'hint-box error-text' : 'hint-box'}>{h.lastPatchResult}</p>}
       {h.lastError && <pre className="evidence short">{h.lastError}</pre>}
       {wrong.length > 0 && <section className="block wrongs"><div className="block-head"><h2>Doesn't look right</h2></div>{wrong.slice(0, 6).map((a) => <p key={a.id}><button className="link mono" disabled={!a.findingId} onClick={() => pick(a.findingId)}>{a.advisory || 'Whole server'}</button> {a.detail}</p>)}{wrong.length > 6 && <a href={`#alerts?q=${encodeURIComponent(h.ip)}`}>All {wrong.length}</a>}</section>}
       <Tabs value={tab} onPick={(t) => go(`server/${id}/${t}`)} items={[['history', 'History'], ['vulns', 'Vulnerabilities', open], ['updates', 'dnf updates', updates?.length], ['apps', 'Applications', d.components.length || null], ['access', 'Connection']]} />
@@ -133,7 +134,7 @@ function Access({ h, d, act, run, admin }) {
       <section className="block"><div className="block-head"><h2>Where this server belongs</h2><span className="muted">{from}</span></div>
         <div className="form"><label>Trigram<input value={place.trigram} onChange={(e) => setPlace({ ...place, trigram: e.target.value })} /></label><label>Environment<input value={place.env} onChange={(e) => setPlace({ ...place, env: e.target.value })} /></label>
           <div className="form-btn"><button className="secondary" onClick={() => act(() => api.patch(`/api/hosts/${h.id}`, place), 'Place saved')}>Save place</button></div>
-          <label>Patch group <input value={group} onChange={(e) => setGroup(e.target.value)} placeholder={`by rule: ${h.groupName || 'none'}`} /></label><div className="form-btn"><button className="secondary" onClick={() => act(() => api.patch(`/api/hosts/${h.id}`, { groupName: group }), 'Patch group saved')}>Save group</button></div></div>
+          {admin && <><label>Patch group <input value={group} onChange={(e) => setGroup(e.target.value)} placeholder={`by rule: ${h.groupName || 'none'}`} /></label><div className="form-btn"><button className="secondary" onClick={() => act(() => api.patch(`/api/hosts/${h.id}`, { groupName: group }), 'Patch group saved')}>Save group</button></div></>}</div>
         <p className="muted">Empty both fields to go back to the weekly file and the rules in Settings.</p></section>
       <section className="block"><div className="block-head"><h2>SSH attempts</h2></div><table><thead><tr><th>When</th><th>Key</th><th>Result</th><th>Message</th></tr></thead><tbody>{d.attempts.slice(0, 20).map((a, i) => <tr key={i}><td className="nowrap">{fmt(a.at)}</td><td>{a.keyName}</td><td>{words(a.outcome)}</td><td className="long">{a.message}</td></tr>)}
         {!d.attempts.length && <tr><td colSpan="4" className="empty">None yet</td></tr>}</tbody></table></section>

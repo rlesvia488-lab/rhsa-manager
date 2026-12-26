@@ -28,7 +28,7 @@ again in the next window. The history survives because it is kept on the app's o
 
 | Page | What it shows |
 |---|---|
-| **Live fleet** | Every VM in 3D, grouped by trigram and environment, and which ones the app is connected to right now. Click a VM for its state |
+| **Live fleet** | Every VM in 3D, grouped by trigram and environment, and which ones the app is connected to right now. Click a VM for its state. Drag to slide, scroll to zoom, Shift and drag to turn; the arrow keys, ‹ › or a click on its name go to a trigram |
 | **Dashboard** | Totals, the new file against the last one, every weekly file as it stands today, open vulnerabilities per trigram and environment, updates dnf offers |
 | **Doesn't look right** | Results where the server, dnf and the weekly file disagree (below) |
 | **Weekly files** | Each file with its own result, comparison and reports |
@@ -162,8 +162,8 @@ The team signs in with WSO2 Identity Server (OpenID Connect). You create the use
 
 | Who | Can do |
 |---|---|
-| **Administrator** | Everything, including **Settings**: Vault, WSO2, SSH rules, Excel columns, Red Hat data, fix rules, audit log. Also whether one server is checked over SSH or by a person |
-| **Everybody else** | All other pages: import files, check, patch, manual checks, reports. No Settings in the menu, and the server refuses those requests too |
+| **Administrator** | Everything. Only administrators can **patch**, choose the patch group of a server, decide whether it is checked over SSH or by a person, and open **Settings**: Vault, WSO2, SSH rules, Excel columns, Red Hat data, fix rules, audit log |
+| **Everybody else** | Import files, check servers, manual checks, reports. No patch buttons and no Settings, and the server refuses those requests too |
 
 **1. In the WSO2 console** (7.x: `https://<wso2>/console`)
 
@@ -248,6 +248,33 @@ rhsa:
         auto-patch: false
 ```
 
+### What Patch does on a VM
+
+It installs security fixes and nothing else. There is no button that runs a plain `dnf upgrade`.
+
+1. **Dry run first.** The app asks `dnf` what it would do (`--assumeno`). If that would remove, replace or downgrade a package, or change one listed in
+   `never-touch`, **nothing is installed** and the server goes to **Manual checks**.
+2. **Install.** `dnf upgrade-minimal --advisory=RHSA-...` for the reported RHSAs. If the repository has no advisory data, exactly the fixed version of each
+   package, never "the newest". **All security fixes** runs `dnf upgrade-minimal --security`. RHEL 7 uses the same with `yum`. The installation goes on
+   when the connection breaks, so it does not stop half way.
+3. **Compare.** Services and listening ports must be the same as before. If something is lost, the app does not reboot, opens a manual check and
+   **stops the whole run**. Automatic patching waits until a person closes that task.
+4. **Check again** and save the output as proof. A fix the repository does not offer goes to **Manual checks**.
+5. **Reboot** only if the VM needs it (`needs-restarting -r`) **and** its patch group has `auto-reboot: true`. Off by default: the finding then waits as
+   **Needs reboot** and a person reboots the VM.
+
+With several servers, the first one is patched alone. The others follow only when it came out well. **Dry run** does step 1 only and shows the result on the
+server's page. Only administrators can patch. A fix can still change how an application behaves, so patch test servers first, then production, and take a
+snapshot of important VMs before.
+
+Packages your applications depend on can be protected in `application.yml`:
+
+```yaml
+rhsa:
+  patch:
+    never-touch: ["redhat-release*", "java-*", "httpd*", "postgresql*"]
+```
+
 Start with 5 to 10 test servers and compare the result with what you know about them. Then import the full file.
 
 ### Try it without servers
@@ -279,7 +306,7 @@ scan now, so the next file shows your fixes. `rhsa.qualys.scan-after-patch: true
 - Folders the SSH user cannot read are listed, and findings there stay in review. Give the user read access, or set `rhsa.app-scan.as-root: true`, which needs `/bin/sh` in sudoers (full root).
 - An httpd installed from RPM is not judged by its version number, because Red Hat backports fixes. Its RHSA is what counts.
 - WSO2: the update level is read from `updates/config.json` or `updates/product.txt`. **Check this on one of your WSO2 servers first.** If the level cannot be read, the finding stays in review.
-- Everyone who can sign in can also patch. Limit who may sign in with a WSO2 group. The audit log (**Settings**) names who did what.
+- Everyone who can sign in can import files and start checks. Limit who may sign in with a WSO2 group. The audit log (**Settings**) names who did what.
 
 ## When something is wrong
 
@@ -289,7 +316,7 @@ scan now, so the next file shows your fixes. `rhsa.qualys.scan-after-patch: true
 | Many servers "No key works" | **Settings, Vault**, Test. Then the public key of the SSH user on one of those servers |
 | "Vulnerable, but the repository has no update" | Sync Satellite or the internal mirror, then patch again |
 | Many vulnerabilities "Needs review" | The file has no Results column, or an application has no fix rule |
-| "Your WSO2 account may not use this app" | The user is in none of the groups under *Who may sign in*. The page **Settings, Sign-in** names the user and the groups WSO2 sent |
+| "This WSO2 account may not use this app" | The page names the account. If it is the wrong one (WSO2 remembers who is signed in in that browser), press **Use another WSO2 account**. Otherwise the user is in none of the groups under *Who may sign in*. The page **Settings, Sign-in** names the user and the groups WSO2 sent |
 | A long ID instead of the user name, or no Settings for the administrator | WSO2 does not send the user name: tick *Username* in *User Attributes* of the application, sign in again |
 | WSO2 shows "callback / redirect URI mismatch" | The redirect URL in WSO2 must be exactly the one on **Settings, Sign-in**, including http or https and the port |
 | Nobody can sign in with WSO2 | *Use the local administrator account*, then **Settings, Sign-in**, Test |

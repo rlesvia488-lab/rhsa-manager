@@ -17,6 +17,7 @@ import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequest
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestResolver;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AccessTokenResponse;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
@@ -31,6 +32,7 @@ import java.util.Map;
 @Component
 public class WsoHandlers {
     private static final String START = "/oauth2/authorization/" + WsoServer.ID;
+    static final String REFUSED = "rhsa.refused";
     private static final ObjectMapper JSON = new ObjectMapper();
     private final WsoLogin wso;
     private final AuditService audit;
@@ -43,7 +45,15 @@ public class WsoHandlers {
     public OAuth2AuthorizationRequestResolver resolver() {
         DefaultOAuth2AuthorizationRequestResolver r = new DefaultOAuth2AuthorizationRequestResolver(wso, "/oauth2/authorization");
         r.setAuthorizationRequestCustomizer(OAuth2AuthorizationRequestCustomizers.withPkce());
-        return r;
+        return new OAuth2AuthorizationRequestResolver() {
+            @Override public OAuth2AuthorizationRequest resolve(HttpServletRequest req) { return other(req, r.resolve(req)); }
+            @Override public OAuth2AuthorizationRequest resolve(HttpServletRequest req, String id) { return other(req, r.resolve(req, id)); }
+        };
+    }
+
+    /** "Use another account": WSO2 asks for a password even if the browser is still signed in there. */
+    private static OAuth2AuthorizationRequest other(HttpServletRequest req, OAuth2AuthorizationRequest a) {
+        return a == null || req.getParameter("other") == null ? a : OAuth2AuthorizationRequest.from(a).additionalParameters(p -> p.put("prompt", "login")).build();
     }
 
     public OAuth2AccessTokenResponse token(OAuth2AuthorizationCodeGrantRequest r) { return wso.serverOrFail().tokenClient.getTokenResponse(r); }
@@ -97,6 +107,7 @@ public class WsoHandlers {
         String why = e instanceof OAuth2AuthenticationException o && o.getError().getDescription() != null ? o.getError().getDescription() : String.valueOf(e.getMessage());
         why = why.replaceAll("\\p{Cntrl}", " ");
         why = why.substring(0, Math.min(why.length(), 600));
+        if (e instanceof WsoLogin.NotAllowed n) req.getSession().setAttribute(REFUSED, n.user); // named on the sign-in page of this browser only
         if (code.equals("not_allowed")) audit.recordAs("system", "SIGN_IN_REFUSED", "WSO2", why);
         wso.failed((code.isEmpty() || !code.matches("[a-z_]+") ? "" : code + ": ") + why);
         back(res, switch (code) {

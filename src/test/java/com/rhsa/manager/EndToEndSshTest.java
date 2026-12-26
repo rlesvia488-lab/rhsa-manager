@@ -154,7 +154,11 @@ class EndToEndSshTest {
         HostWorker.Outcome o = worker.patch(h.id, true);
         assertThat(o.result()).isEqualTo("PATCHED");
 
-        String patchCmd = commandsRun.stream().filter(c -> c.contains("upgrade-minimal")).findFirst().orElseThrow();
+        List<String> both = commandsRun.stream().filter(c -> c.contains("upgrade-minimal")).toList();
+        assertThat(both).hasSize(2);
+        assertThat(both.get(0)).contains("--assumeno").doesNotContain(" -y ");
+        assertThat(both.get(1)).contains("nohup ").contains(" -y ");
+        String patchCmd = both.get(1);
         assertThat(patchCmd).contains("--advisory=RHSA-2024:1111").contains("--advisory=RHSA-2024:2222")
                 .doesNotContain("9999").doesNotContain("0001");
         assertThat(commandsRun).anyMatch(c -> c.contains("shutdown -r"));
@@ -303,6 +307,9 @@ class EndToEndSshTest {
             } else if (command.contains("updateinfo list --security")) {
                 text = patched ? "" : "RHSA-2024:1111 Important/Sec. kernel-5.14.0-400.el9.x86_64\n"
                         + "RHSA-2024:2222 Important/Sec. openssl-3.0.7-25.el9.x86_64\n";
+            } else if (command.contains("upgrade-minimal") && command.contains("--assumeno")) {
+                code = 1;
+                text = "Dependencies resolved.\n Package Arch Version Repo Size\nInstalling:\n kernel x86_64 5.14.0-400.el9 baseos 1 M\nUpgrading:\n openssl x86_64 3.0.7-25.el9 baseos 1 M\n\nTransaction Summary\nOperation aborted.\n";
             } else if (command.contains("upgrade-minimal")) {
                 patched = true;
                 text = "Upgraded: kernel openssl\nComplete!\n";

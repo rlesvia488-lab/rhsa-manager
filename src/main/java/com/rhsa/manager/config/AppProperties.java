@@ -173,11 +173,13 @@ public class AppProperties {
         private String installedSecurityYum = "sudo -n yum -q updateinfo list security installed";
         private String checkUpdateDnf = "sudo -n dnf -q check-update";
         private String checkUpdateYum = "sudo -n yum -q check-update";
-        private String updateAllDnf = "sudo -n dnf -y upgrade";
-        private String updateAllYum = "sudo -n yum -y update";
-        private String patchDnf = "sudo -n dnf -y upgrade-minimal {advisories}";
+        private String securityAllDnf = "sudo -n dnf -y upgrade-minimal --security --setopt=install_weak_deps=False";
+        private String securityAllYum = "sudo -n yum -y update-minimal --security";
+        private String services = "systemctl list-units --type=service --all --no-legend --no-pager";
+        private String ports = "ss -ltn";
+        private String patchDnf = "sudo -n dnf -y upgrade-minimal --setopt=install_weak_deps=False {advisories}";
         private String patchYum = "sudo -n yum -y update-minimal {advisories}";
-        private String patchPackagesDnf = "sudo -n dnf -y upgrade {packages}";
+        private String patchPackagesDnf = "sudo -n dnf -y upgrade --setopt=install_weak_deps=False {packages}";
         private String patchPackagesYum = "sudo -n yum -y update {packages}";
         private String qualysScan = "sudo -n /usr/local/qualys/cloud-agent/bin/cloudagentctl.sh action=demand type=vm";
         private String needsRestarting = "sudo -n needs-restarting -r";
@@ -199,10 +201,14 @@ public class AppProperties {
         public void setCheckUpdateDnf(String v) { checkUpdateDnf = v; }
         public String getCheckUpdateYum() { return checkUpdateYum; }
         public void setCheckUpdateYum(String v) { checkUpdateYum = v; }
-        public String getUpdateAllDnf() { return updateAllDnf; }
-        public void setUpdateAllDnf(String v) { updateAllDnf = v; }
-        public String getUpdateAllYum() { return updateAllYum; }
-        public void setUpdateAllYum(String v) { updateAllYum = v; }
+        public String getSecurityAllDnf() { return securityAllDnf; }
+        public void setSecurityAllDnf(String v) { securityAllDnf = v; }
+        public String getSecurityAllYum() { return securityAllYum; }
+        public void setSecurityAllYum(String v) { securityAllYum = v; }
+        public String getServices() { return services; }
+        public void setServices(String v) { services = v; }
+        public String getPorts() { return ports; }
+        public void setPorts(String v) { ports = v; }
         public String getPatchDnf() { return patchDnf; }
         public void setPatchDnf(String v) { patchDnf = v; }
         public String getPatchYum() { return patchYum; }
@@ -252,7 +258,17 @@ public class AppProperties {
         private int maxHostsPerWave = 100;
         private int retryAfterHours = 12;
         private List<PatchGroup> groups = new ArrayList<>();
+        /** Packages the app must never change; * stands for anything */
+        private List<String> neverTouch = new ArrayList<>(List.of("redhat-release*"));
+        private int timeoutMinutes = 60;
+        private int settleSeconds = 20;
 
+        public List<String> getNeverTouch() { return neverTouch; }
+        public void setNeverTouch(List<String> v) { neverTouch = v; }
+        public int getTimeoutMinutes() { return timeoutMinutes; }
+        public void setTimeoutMinutes(int v) { timeoutMinutes = v; }
+        public int getSettleSeconds() { return settleSeconds; }
+        public void setSettleSeconds(int v) { settleSeconds = v; }
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean v) { enabled = v; }
         public int getMaxHostsPerWave() { return maxHostsPerWave; }

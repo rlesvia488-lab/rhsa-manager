@@ -23,7 +23,10 @@ public class LoginController {
 
     /** Open to everybody: what the sign-in page has to show. */
     @GetMapping("/login/options")
-    public Map<String, Object> options() { return Map.of("wso", wso.enabled()); }
+    public Map<String, Object> options(HttpServletRequest req) {
+        Object refused = req.getSession(false) == null ? null : req.getSession(false).getAttribute(WsoHandlers.REFUSED);
+        return Map.of("wso", wso.enabled(), "refused", refused == null ? "" : refused);
+    }
 
     /** config never holds the secret; hasSecret only says that one is stored. */
     public record View(WsoConfig config, boolean hasSecret, String callback, String lastError, Instant lastOk, String lastPerson, boolean onlyId, List<String> locked) {}

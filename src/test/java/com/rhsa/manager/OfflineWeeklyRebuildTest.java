@@ -159,7 +159,8 @@ class OfflineWeeklyRebuildTest {
         ran.clear();
         HostWorker.Outcome o = worker.patch(hostId(), false);
         assertThat(o.result()).isEqualTo("PATCHED");
-        assertThat(ran).filteredOn(c -> c.contains("dnf -y")).containsExactly("sudo -n dnf -y upgrade openssl openssl-libs");
+        assertThat(ran).filteredOn(c -> c.contains("dnf -y")).singleElement().asString()
+                .contains("dnf -y upgrade --setopt=install_weak_deps=False openssl-3.0.7-25.el9_3 openssl-libs-3.0.7-25.el9_3 >"); // the fixed version, not the newest
         assertThat(st("RHSA-2024:2222")).isEqualTo(FindingStatus.PATCHED_VERIFIED);
         assertThat(st("QID-730143")).isEqualTo(FindingStatus.OPEN); // applications are never patched by the app
 
@@ -307,6 +308,10 @@ class OfflineWeeklyRebuildTest {
                 code = 1;
                 text = "";
                 err.write("Error: There are no enabled repositories\n".getBytes(StandardCharsets.UTF_8));
+            } else if (c.contains("dnf --assumeno upgrade ")) {
+                code = 1;
+                text = repoHasFix ? "Dependencies resolved.\nUpgrading:\n openssl x86_64 1:3.0.7-25.el9_3 baseos 1 M\n openssl-libs x86_64 1:3.0.7-25.el9_3 baseos 1 M\n\nTransaction Summary\nOperation aborted.\n"
+                        : "No match for argument: openssl-3.0.7-25.el9_3\nError: No packages marked for upgrade.\n";
             } else if (c.contains("dnf -y upgrade ")) {
                 if (repoHasFix) openssl = "3.0.7-25.el9_3";
                 text = repoHasFix ? "Upgraded: openssl openssl-libs\nComplete!\n" : "Nothing to do.\n";

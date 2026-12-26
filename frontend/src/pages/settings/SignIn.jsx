@@ -21,7 +21,7 @@ export default function SignIn() {
   const list = (k, label, hint) => <label>{label}<textarea rows="3" className="mono" spellCheck="false" value={c[k]} onChange={(e) => setC({ ...c, [k]: e.target.value })} /><small>{hint}</small></label>
   const run = async (what, f) => { setBusy(what); setMsg(null); try { await f() } catch (e) { setMsg({ error: true, text: e.message }) } finally { setBusy('') } }
   const test = () => run('test', async () => { setSteps(null); setSteps(await api.post('/api/settings/login/test', body())) })
-  const save = () => run('save', async () => { take(await api.put('/api/settings/login', body())); setMsg({ text: 'Saved. It applies from now on, no restart needed.' }) })
+  const save = () => run('save', async () => { const x = await api.put('/api/settings/login', body()); take(x); setMsg(x.config.enabled ? { text: 'Saved. It applies from now on, no restart needed.' } : { error: true, text: 'Saved, but sign-in with WSO2 is still switched off. Turn on the switch at the top of this page and save again.' }) })
   const copy = () => navigator.clipboard?.writeText(v.callback).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) }).catch(() => {})
   return (
     <div className="settings">
@@ -47,7 +47,7 @@ export default function SignIn() {
           <label className="full">Company CA certificate (PEM)<textarea rows="4" className="mono" value={c.caCert} onChange={(e) => setC({ ...c, caCert: e.target.value })} placeholder="Only when the WSO2 certificate is signed by an internal CA" /></label></div></details>
       </section>
       <section className="block"><div className="block-head"><h2>Administrators</h2></div>
-        <p className="muted">Administrators open the settings: Vault, this page and everything else here. Everybody else can use all other pages. The local account from the server’s env file is always an administrator, so you cannot lock yourself out.</p>
+        <p className="muted">Administrators open the settings, patch servers and choose their patch group. Everybody else can import files, check servers, do the manual checks and make reports. The local account from the server’s env file is always an administrator, so you cannot lock yourself out.</p>
         <div className="form two">
           {list('admins', 'WSO2 user names', 'One per line. Your own user name goes here.')}
           {list('adminGroups', 'WSO2 groups or roles', 'One per line. Every member is an administrator.')}

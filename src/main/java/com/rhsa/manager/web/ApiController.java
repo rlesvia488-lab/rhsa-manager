@@ -260,7 +260,10 @@ public class ApiController {
     @Transactional
     public HostDto updateHost(@PathVariable Long id, @RequestBody HostUpdate u) {
         Host h = hosts.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        boolean admin = login.isAdmin(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication());
+        String groupBefore = h.groupName;
         if (u.groupName() != null) {
+            if (!admin) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an administrator can change the patch group: it decides when a server is patched and rebooted");
             if (u.groupName().isBlank()) {
                 h.groupOverride = false;
                 h.groupName = groups.resolve(h);
@@ -275,7 +278,7 @@ public class ApiController {
         }
         if (u.sshMode() != null) {
             // An exception to the rule in the settings, so the same right is needed
-            if (!login.isAdmin(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication())) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an administrator can change how a server is reached");
+            if (!admin) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an administrator can change how a server is reached");
             sshMode(h, u.sshMode());
         }
         if (u.trigram() != null || u.env() != null) {
@@ -289,6 +292,8 @@ public class ApiController {
                 h.placementSource = "MANUAL";
             }
             if (!h.groupOverride) h.groupName = groups.resolve(h);
+            // A place can belong to a group that patches by itself. The exception rolls everything back.
+            if (!admin && !Objects.equals(groupBefore, h.groupName)) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This would move the server to the patch group \"" + h.groupName + "\". Only an administrator can do that");
             audit.record("HOST_PLACEMENT", h.ip, "trigram=" + h.trigram + ", env=" + h.env);
         }
         return HostDto.of(h);
@@ -313,9 +318,14 @@ public class ApiController {
     @PostMapping("/hosts/patch")
     public ResponseEntity<Message> patchHosts(@RequestBody HostIds body) {
         requireIds(body);
+        if (body.test()) {
+            if (!jobs.startPatchTest(body.hostIds(), AuditService.currentUser(), body.all())) return busy();
+            audit.record("PATCH_TEST", body.hostIds().size() + " hosts", ids(body));
+            return ResponseEntity.accepted().body(new Message("Dry run started for " + body.hostIds().size() + " host(s). Nothing is installed"));
+        }
         if (!jobs.startPatch(body.hostIds(), AuditService.currentUser(), body.all())) return busy();
-        audit.record(body.all() ? "PATCH_ALL_UPDATES" : "PATCH", body.hostIds().size() + " hosts", ids(body));
-        return ResponseEntity.accepted().body(new Message((body.all() ? "Installing all updates on " : "Patching started for ") + body.hostIds().size() + " host(s)"));
+        audit.record(body.all() ? "PATCH_ALL_SECURITY" : "PATCH", body.hostIds().size() + " hosts", ids(body));
+        return ResponseEntity.accepted().body(new Message((body.all() ? "Installing all security fixes on " : "Patching started for ") + body.hostIds().size() + " host(s)"));
     }
 
     @PostMapping("/jobs/verify-all")

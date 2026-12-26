@@ -38,7 +38,7 @@ public class JobOrchestrator {
     private static final Logger log = LoggerFactory.getLogger(JobOrchestrator.class);
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
-    private static final Set<String> OK_RESULTS = Set.of("MANUAL_CHECK", "CHECKED", "PATCHED", "NOTHING_TO_PATCH", "QUALYS_SCAN_STARTED");
+    private static final Set<String> OK_RESULTS = Set.of("MANUAL_CHECK", "CHECKED", "PATCHED", "NOTHING_TO_PATCH", "QUALYS_SCAN_STARTED", "TEST_OK");
 
     private final ImportService importer;
     private final HostWorker worker;
@@ -53,6 +53,7 @@ public class JobOrchestrator {
     private final LiveTracker live;
     private final com.rhsa.manager.vault.VaultService keys;
     private final com.rhsa.manager.ingest.Rounds rounds;
+    private final com.rhsa.manager.manual.ManualService manual;
     private final ExecutorService jobThreads = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "job-runner");
         t.setDaemon(true);
@@ -66,7 +67,9 @@ public class JobOrchestrator {
 
     public JobOrchestrator(ImportService importer, HostWorker worker, ReportService reports, HostRepository hosts,
                            FindingRepository findings, JobRunRepository runs, PatchGroups groups, CatalogService catalog, AppProperties props,
-                           ExecutorService hostWorkers, LiveTracker live, com.rhsa.manager.vault.VaultService keys, com.rhsa.manager.ingest.Rounds rounds) {
+                           ExecutorService hostWorkers, LiveTracker live, com.rhsa.manager.vault.VaultService keys, com.rhsa.manager.ingest.Rounds rounds,
+                           com.rhsa.manager.manual.ManualService manual) {
+        this.manual = manual;
         this.rounds = rounds;
         this.live = live;
         this.keys = keys;
@@ -205,6 +208,11 @@ public class JobOrchestrator {
                 id -> worker.patch(id, hosts.findById(id).map(worker::autoRebootAllowed).orElse(false), all));
     }
 
+    /** Shows what patching would do. Nothing is installed. */
+    public boolean startPatchTest(Collection<Long> hostIds, String trigger, boolean all) {
+        return startFleet(JobType.VERIFY, "Patch test, " + trigger, List.copyOf(hostIds), id -> worker.patch(id, false, all, true));
+    }
+
     /**
      * Runs every few minutes. For each group that may patch automatically right now, patches its hosts
      * that still have open findings. Also re-checks hosts that were rebooted after patching.
@@ -227,6 +235,11 @@ public class JobOrchestrator {
                 .toList();
 
         if (candidates.isEmpty()) {
+            if (!rebooted.isEmpty()) startVerify(rebooted, "check after reboot");
+            return;
+        }
+        if (manual.stoppedByPatch()) {
+            log.warn("Automatic patching waits: a server lost a service after patching. Close its task under Manual checks to go on.");
             if (!rebooted.isEmpty()) startVerify(rebooted, "check after reboot");
             return;
         }
@@ -293,13 +306,17 @@ public class JobOrchestrator {
         int person = all.size() - hostIds.size();
         live.jobStarted(run.id, run.type.name(), run.triggeredBy, hostIds.size());
         List<Future<HostWorker.Outcome>> futures = new ArrayList<>();
+        java.util.concurrent.atomic.AtomicReference<String> stop = new java.util.concurrent.atomic.AtomicReference<>();
         for (Long id : hostIds) {
-            futures.add(hostWorkers.submit(() -> {
+            Future<HostWorker.Outcome> one = hostWorkers.submit(() -> {
+                if (stop.get() != null) { live.hostDone(false); return new HostWorker.Outcome(id, "?", "NOT_STARTED", "stopped because of " + stop.get()); }
                 if (!hostsBusy.add(id)) { live.hostDone(false); return new HostWorker.Outcome(id, "?", "SKIPPED_BUSY", "host already in progress"); }
                 HostWorker.Outcome o = null;
                 try {
                     hosts.findById(id).ifPresent(h -> live.begin(h, run.type == JobType.PATCH ? "Patching" : run.triggeredBy.startsWith("Qualys") ? "Starting Qualys scan" : "Checking"));
-                    return o = work.apply(id);
+                    o = work.apply(id);
+                    if (o.result().equals("PATCH_TROUBLE")) stop.compareAndSet(null, o.ip());
+                    return o;
                 } catch (Exception e) {
                     log.error("Host {} failed", id, e);
                     return new HostWorker.Outcome(id, "?", "ERROR", e.toString());
@@ -309,7 +326,10 @@ public class JobOrchestrator {
                     live.hostDone(ok);
                     hostsBusy.remove(id);
                 }
-            }));
+            });
+            futures.add(one);
+            // The first server is patched alone. The others follow only when it came out well.
+            if (run.type == JobType.PATCH && futures.size() == 1) try { one.get(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; } catch (ExecutionException e) { stop.compareAndSet(null, "an error on the first server"); }
         }
         Map<String, Integer> counts = new TreeMap<>();
         List<String> problems = new ArrayList<>();
@@ -317,7 +337,7 @@ public class JobOrchestrator {
             try {
                 HostWorker.Outcome o = f.get();
                 counts.merge(o.result(), 1, Integer::sum);
-                if (!OK_RESULTS.contains(o.result()) && problems.size() < 25) {
+                if (!OK_RESULTS.contains(o.result()) && !o.result().equals("NOT_STARTED") && problems.size() < 25) {
                     problems.add(o.ip() + " " + o.result());
                 }
             } catch (InterruptedException e) {
@@ -332,6 +352,7 @@ public class JobOrchestrator {
         String summary = hostIds.size() + " hosts: " + (hostIds.isEmpty() ? "none is reached over SSH" : "") + counts.entrySet().stream()
                 .map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining(", "))
                 + (person == 0 ? "" : ". " + person + " left for a manual check (no SSH access)")
+                + (stop.get() == null ? "" : "\nSTOPPED: something went wrong on " + stop.get() + ". The servers that had not started were left alone. See Manual checks")
                 + (problems.isEmpty() ? "" : "\nNeeds attention: " + String.join("; ", problems));
         finish(run, status, summary);
     }

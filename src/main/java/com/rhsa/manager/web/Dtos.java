@@ -148,7 +148,7 @@ public final class Dtos {
                            String hostnamePattern, String trigram, String env) {}
 
     /** all: install every update dnf/yum offers, not only the reported advisories */
-    public record HostIds(List<Long> hostIds, boolean all) {}
+    public record HostIds(List<Long> hostIds, boolean all, boolean test) {}
 
     public record Message(String message) {}
 

@@ -6,7 +6,7 @@ import { Badge, Name, Notice, Pager, Place, PlaceFilter, words } from '../compon
 const ACCESS = ['OK', 'UNKNOWN', 'NO_KEY_ACCESS', 'UNREACHABLE', 'NO_SUDO', 'HOST_KEY_MISMATCH', 'MANUAL_ONLY']
 const AGENT = { ACTIVE: 'Running', NOT_RUNNING: 'Stopped', MISSING: 'Missing' }
 
-export default function Servers({ params }) {
+export default function Servers({ params, admin }) {
   const f = { q: '', access: '', trigram: '', env: '', group: '', ...params }
   const [page, setPage] = useState(0)
   const [q, setQ] = useState(f.q)
@@ -18,10 +18,10 @@ export default function Servers({ params }) {
   useEffect(() => { const t = setTimeout(() => { if (q !== f.q) set({ q }) }, 300); return () => clearTimeout(t) }, [q])
   const items = data?.items || [], all = items.length > 0 && items.every((h) => picked.has(h.id))
   const toggle = (id) => { const s = new Set(picked); s.has(id) ? s.delete(id) : s.add(id); setPicked(s) }
-  const run = async (what, allUpdates) => {
+  const run = async (what, allFixes, test) => {
     const n = picked.size
-    if (what === 'patch' && !window.confirm(`${allUpdates ? 'Install every available update' : 'Patch the reported vulnerabilities'} on ${n} server${n === 1 ? '' : 's'} now? This ignores maintenance windows. Reboots follow each server's patch group.`)) return
-    try { setMsg({ text: (await api.post(`/api/hosts/${what}`, { hostIds: [...picked], all: !!allUpdates })).message + '. Watch it on the Live fleet page.' }); setPicked(new Set()) } catch (e) { setMsg({ error: true, text: e.message }) }
+    if (what === 'patch' && !test && !window.confirm(`${allFixes ? 'Install all security fixes the repository has' : 'Patch the reported vulnerabilities'} on ${n} server${n === 1 ? '' : 's'} now? Only security fixes are installed, after a dry run. If it would remove or downgrade anything, nothing is installed. The first server goes alone, and the run stops if something breaks. This ignores maintenance windows. Reboots follow each server's patch group.`)) return
+    try { setMsg({ text: (await api.post(`/api/hosts/${what}`, { hostIds: [...picked], all: !!allFixes, test: !!test })).message + '. Watch it on the Live fleet page.' }); setPicked(new Set()) } catch (e) { setMsg({ error: true, text: e.message }) }
   }
   return (
     <div>
@@ -33,7 +33,7 @@ export default function Servers({ params }) {
         <select value={f.access} aria-label="Access" onChange={(e) => set({ access: e.target.value })}><option value="">Any access</option>{ACCESS.map((s) => <option key={s} value={s}>{words(s)}</option>)}</select>
       </div>
       {picked.size > 0 && <div className="action-bar"><b>{picked.size} selected</b><button className="secondary" onClick={() => run('verify')}>Check</button><button className="secondary" onClick={() => run('qualys-scan')}>Start Qualys scan</button>
-        <button onClick={() => run('patch')}>Patch reported</button><button className="secondary" onClick={() => run('patch', true)}>Install all updates</button></div>}
+        {admin && <><button className="secondary" title="Shows what patching would change. Nothing is installed." onClick={() => run('patch', false, true)}>Dry run</button><button onClick={() => run('patch')}>Patch reported</button><button className="secondary" title="Every security fix the repository has. No other updates." onClick={() => run('patch', true)}>All security fixes</button></>}</div>}
       <div className="table-wrap"><table>
         <thead><tr><th><input type="checkbox" aria-label="Select all" checked={all} onChange={() => { const s = new Set(picked); items.forEach((h) => (all ? s.delete(h.id) : s.add(h.id))); setPicked(s) }} /></th><th>Server</th><th>Place</th><th>Application</th><th>System</th><th>Access</th><th>Updates</th><th>Qualys agent</th><th>Rebuilt</th><th>Checked</th></tr></thead>
         <tbody>{items.map((h) => (

@@ -203,6 +203,8 @@ class WsoLoginTest {
         assertThat(b.send("PUT", "/api/settings/login", "application/json", JSON.writeValueAsString(settings())).statusCode()).isEqualTo(403);
         assertThat(b.send("PUT", "/api/settings/vault", "application/json", "{}").statusCode()).isEqualTo(403);
         assertThat(b.send("POST", "/api/rules", "application/json", "{}").statusCode()).isEqualTo(403);
+        assertThat(b.send("POST", "/api/hosts/patch", "application/json", "{\"hostIds\":[1]}").statusCode()).as("patching").isEqualTo(403);
+        assertThat(b.send("POST", "/api/hosts/verify", "application/json", "{\"hostIds\":[]}").statusCode()).as("checking is allowed, only the list is empty").isEqualTo(400);
         assertThat(b.status("/api/me")).as("a refusal does not sign out").isEqualTo(200);
         assertThat(audits.findTop200ByOrderByAtDesc()).anyMatch(e -> e.username.equals("maria") && e.action.equals("SIGN_IN"));
     }
@@ -213,6 +215,7 @@ class WsoLoginTest {
         Browser b = new Browser();
         assertThat(b.wso()).isEqualTo("/");
         assertThat(b.me().path("admin").asBoolean()).isTrue();
+        assertThat(b.send("POST", "/api/hosts/patch", "application/json", "{\"hostIds\":[]}").statusCode()).as("may patch, only the list is empty").isEqualTo(400);
         assertThat(b.status("/api/settings/vault")).isEqualTo(200);
         assertThat(b.status("/api/audit")).isEqualTo(200);
 
@@ -272,6 +275,10 @@ class WsoLoginTest {
         assertThat(b.wso()).isEqualTo("/?signin=not-allowed");
         assertThat(b.status("/api/me")).isEqualTo(401);
         assertThat(wso.lastError()).contains("visitor").contains("sales");
+        assertThat(b.get("/login/options").body()).contains("\"refused\":\"visitor\"");
+        assertThat(new Browser().get("/login/options").body()).contains("\"refused\":\"\"");
+        assertThat(b.get("/oauth2/authorization/wso2").headers().firstValue("Location").orElseThrow()).doesNotContain("prompt=");
+        assertThat(b.get("/oauth2/authorization/wso2?other=1").headers().firstValue("Location").orElseThrow()).contains("prompt=login");
         claims = person("maria", "patch-team");
         assertThat(b.wso()).isEqualTo("/");
         claims = person("boss");

@@ -25,7 +25,7 @@ Fix rules ────┘      └► match with earlier weeks ─► dashboard,
 | **Collect** | `resources/collect/*.sh`, sent over SSH on every check and run as the SSH user. Read-only |
 | **Decide** | `verify/Decider`. Pure function: facts in, `FIXED`, `VULNERABLE` or `UNKNOWN` out. `rpm/Evr` orders versions as rpm does |
 | **Fix rules** | `rules/`. QID or CVE → component and fixed version per branch |
-| **Patch** | `verify/HostWorker`. By advisory when the repository knows it, otherwise `dnf upgrade <outdated packages>`; then checks again |
+| **Patch** | `verify/HostWorker`. Security fixes only: a dry run first (`patch/PatchPlan` refuses removals and downgrades), then by advisory or at exactly the fixed version, then services and ports are compared (`patch/ServiceWatch`) and the server is checked again |
 | **Proof** | `proof/`. Append-only, hash-chained per finding; a new record only when the answer or the VM build changes |
 | **Rebuilds** | A new machine id or new host keys = new build. A fix lost in a rebuild sets `lostInBuild` and `timesReturned` |
 | **History** | `history/`. What each weekly file said per finding (`finding_occurrence`) and every change per server (`host_event`); `web/FleetController` compares two files |

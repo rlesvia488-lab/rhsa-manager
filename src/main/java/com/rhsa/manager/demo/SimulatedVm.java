@@ -25,6 +25,9 @@ public class SimulatedVm {
     public boolean repoWorks = true, agentRuns = true;
     public final List<Rpm> rpms = new ArrayList<>();
     public final List<Offer> repo = new ArrayList<>();
+    public final Set<String> services = new TreeSet<>(Set.of("sshd.service", "crond.service", "httpd.service"));
+    /** For tests: what a patch would remove, and which services do not come back after it */
+    public final Set<String> patchRemoves = new TreeSet<>(), patchStops = new TreeSet<>();
     /** Extra lines for the application scan */
     public String apps = "";
 
@@ -80,6 +83,8 @@ public class SimulatedVm {
             return new CommandResult(old ? 1 : 0, old ? "Reboot is required to fully utilize these updates.\n" : "", "", false);
         }
         if (c.contains("shutdown -r")) { reboot(); return ok("Shutdown scheduled\n"); }
+        if (c.contains("systemctl list-units")) return ok(services.stream().map(s -> "  " + s + " loaded active running A service\n").collect(java.util.stream.Collectors.joining()));
+        if (c.contains("ss -ltn")) return ok("State  Recv-Q Send-Q Local Address:Port Peer Address:Port\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n" + (services.contains("httpd.service") ? "LISTEN 0 511 *:80 *:*\n" : ""));
         if (c.contains("cloudagentctl")) return ok("Command is successful\n");
         if (c.contains("dnf") || c.contains("yum")) {
             if (!repoWorks) return new CommandResult(1, "", "Error: There are no enabled repositories in \"/etc/yum.repos.d\".\n", false);
@@ -112,13 +117,30 @@ public class SimulatedVm {
             if (!best.isEmpty()) sb.append("Obsoleting Packages\nold-name.x86_64 1.0-1.el").append(major).append(" repo\n    older-name.x86_64 0.9-1.el").append(major).append(" @repo\n");
             return new CommandResult(best.isEmpty() ? 0 : 100, best.isEmpty() ? "" : sb.toString(), "", false);
         }
+        c = c.replaceFirst(" > .*", "");
         Set<String> ids = new HashSet<>();
         Matcher m = ADVISORY.matcher(c);
         while (m.find()) ids.add(m.group(1));
-        List<String> names = ids.isEmpty() ? Arrays.stream(c.replaceFirst(".*(?:upgrade|update)(?:-minimal)?\\s*", "").split("\\s+")).filter(x -> !x.isBlank()).toList() : List.of();
-        int before = rpms.hashCode();
-        for (Offer o : List.copyOf(repo)) if (ids.isEmpty() ? names.isEmpty() || names.contains(o.name) : ids.contains(o.advisory)) update(o);
-        return ok(before == rpms.hashCode() ? "Nothing to do.\nComplete!\n" : "Dependencies resolved.\nRunning transaction\nUpgraded packages.\nComplete!\n");
+        List<String> exact = Arrays.stream(c.replaceFirst(".* (?:upgrade|update)(?:-minimal)?(?= |$)", "").trim().split("\\s+")).filter(x -> !x.isBlank() && !x.startsWith("--")).toList();
+        boolean security = c.contains("--security");
+        List<Offer> chosen = new ArrayList<>();
+        for (Offer o : repo) {
+            Rpm have = newest(o.name);
+            if (have == null || Evr.compare(Evr.parse(have.evr), Evr.parse(o.evr)) >= 0) continue;
+            String full = o.name + "-" + o.evr.replaceFirst("^\\d+:", "");
+            if (!ids.isEmpty() ? ids.contains(o.advisory) : security ? o.advisory != null : exact.isEmpty() || exact.contains(o.name) || exact.contains(full)) chosen.add(o);
+        }
+        if (chosen.isEmpty()) return ok("Nothing to do.\nComplete!\n");
+        if (c.contains("--assumeno")) {
+            StringBuilder sb = new StringBuilder("Dependencies resolved.\n====\n Package  Arch  Version  Repository  Size\n====\nUpgrading:\n");
+            for (Offer o : chosen) sb.append(' ').append(o.name).append(" x86_64 ").append(o.evr).append(" baseos 1.0 M\n");
+            if (!patchRemoves.isEmpty()) sb.append("Removing dependent packages:\n");
+            for (String r : patchRemoves) sb.append(' ').append(r).append(" x86_64 1.0-1 @baseos 1.0 M\n");
+            return new CommandResult(1, sb + "\nTransaction Summary\n====\nUpgrade  " + chosen.size() + " Packages\n\nIs this ok [y/N]: N\nOperation aborted.\n", "", false);
+        }
+        chosen.forEach(this::update);
+        services.removeAll(patchStops);
+        return ok("Dependencies resolved.\nRunning transaction\nUpgraded packages.\nComplete!\n");
     }
 
     String inventory() {

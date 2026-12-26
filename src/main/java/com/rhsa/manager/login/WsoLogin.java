@@ -106,6 +106,12 @@ public class WsoLogin implements ClientRegistrationRepository {
 
     // ------------------------------------------------------------------ people
 
+    /** Signed in at WSO2, but not welcome here */
+    static class NotAllowed extends OAuth2AuthenticationException {
+        final String user;
+        NotAllowed(String user, OAuth2Error e) { super(e); this.user = user; }
+    }
+
     private OidcUser claims(OidcUserRequest req) {
         try {
             return serverOrFail().users.loadUser(req);
@@ -127,7 +133,7 @@ public class WsoLogin implements ClientRegistrationRepository {
         // No rights are taken over from the token: they are decided below, on every request.
         OidcUser user = new DefaultOidcUser(List.of(new SimpleGrantedAuthority("ROLE_USER")), u.getIdToken(), u.getUserInfo(), claim);
         if (!allowed(user)) {
-            throw new OAuth2AuthenticationException(new OAuth2Error("not_allowed", user.getName() + " signed in at WSO2 but is in none of the allowed groups. Groups sent by WSO2: "
+            throw new NotAllowed(user.getName(), new OAuth2Error("not_allowed", user.getName() + " signed in at WSO2 but is in none of the allowed groups. Groups sent by WSO2: "
                     + (groups(user).isEmpty() ? "none" : String.join(", ", groups(user))), null));
         }
         lastOk = Instant.now();

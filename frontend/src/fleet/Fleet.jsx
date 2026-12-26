@@ -11,7 +11,7 @@ const JOB = { VERIFY: 'Checking', PATCH: 'Patching', QUALYS_SCAN: 'Starting Qual
 /** The name without its domain; an address stays whole */
 const short = (n) => (/^[\d.]+$/.test(n || '') ? n : (n || '').split('.')[0])
 
-export default function Fleet() {
+export default function Fleet({ admin }) {
   const [vms, setVms] = useState(null)
   const [live, setLive] = useState({ job: null, active: [], seq: 0 })
   const [lines, setLines] = useState([])
@@ -22,6 +22,7 @@ export default function Fleet() {
   const [filter, setFilter] = useState({ q: '', trigram: '', env: '', state: '' })
   const [picked, setPicked] = useState(null)
   const [hover, setHover] = useState(null)
+  const [where, setWhere] = useState('')
   const stage = useRef(null), tags = useRef(null), scene = useRef(null), side = useRef(null), top = useRef(null), foot = useRef(null)
 
   const load = () => api.get('/api/fleet').then((l) => { setVms(l); setError(null) }).catch((e) => setError(e.message))
@@ -62,7 +63,7 @@ export default function Fleet() {
     if (view !== '3d' || !vms?.length) return undefined
     if (!scene.current) {
       try {
-        scene.current = new FleetScene(stage.current, tags.current, { onHover: (vm, x, y) => setHover((h) => (vm ? { vm, x, y } : h && null)), onPick: (vm) => setPicked(vm ? vm.id : null) })
+        scene.current = new FleetScene(stage.current, tags.current, { onHover: (vm, x, y) => setHover((h) => (vm ? { vm, x, y } : h && null)), onPick: (vm) => setPicked(vm ? vm.id : null), onWhere: setWhere })
         scene.current.onFollowBroken = () => setFollow(false)
       } catch { setView('grid'); setMsg({ text: 'This browser has no 3D graphics, so the fleet is shown as a flat map.' }); return undefined }
     }
@@ -78,11 +79,21 @@ export default function Fleet() {
   useEffect(() => { scene.current?.setMatch(matches) }, [matches, view, vms === null])
   useEffect(() => { scene.current?.setFollow(follow) }, [follow, view])
   useEffect(() => { scene.current?.select(picked) }, [picked, view])
+  useEffect(() => {
+    if (view !== '3d') return undefined
+    const key = (e) => {
+      const way = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key]
+      if (!way || !scene.current || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, select, textarea, .feed')) return
+      e.preventDefault(); scene.current.step(way)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [view])
 
   const choose = (v) => { setView(v); localStorage.setItem('rhsa-view', v) }
   const set = (x) => { const f = { ...filter, ...x }; setFilter(f); if ('trigram' in x) { if (x.trigram) { setFollow(false); scene.current?.focus(x.trigram) } else scene.current?.frameAll(true) } }
   const run = async (what, ids, all) => {
-    if (what === 'patch' && !window.confirm(`${all ? 'Install every available update' : 'Patch the reported vulnerabilities'} on this server now? This ignores the maintenance window.`)) return
+    if (what === 'patch' && !window.confirm(`${all ? 'Install all security fixes the repository has' : 'Patch the reported vulnerabilities'} on this server now? Only security fixes are installed, after a dry run. If it would remove or downgrade anything, nothing is installed. This ignores the maintenance window. The VM reboots only if it needs to and its patch group allows it.`)) return
     try { setMsg({ text: (await api.post(`/api/hosts/${what}`, { hostIds: ids, all: !!all })).message }) } catch (e) { setMsg({ error: true, text: e.message }) }
   }
   const checkAll = async () => { try { setMsg({ text: (await api.post('/api/jobs/verify-all')).message }) } catch (e) { setMsg({ error: true, text: e.message }) } }
@@ -91,7 +102,7 @@ export default function Fleet() {
   if (!vms.length) return <div className="empty-card first">No servers yet. <a href="#files">Import the first weekly file</a>, or drop it anywhere on this page.</div>
   const counts = Object.fromEntries(STATES.map((s) => [s.key, vms.filter((v) => v.state === s.key).length]))
   const vm = picked && vms.find((v) => v.id === picked)
-  const trigrams = new Set(vms.map((v) => v.trigram).filter(Boolean)).size
+  const names = [...new Set(vms.map((v) => v.trigram || '—'))].sort((a, b) => a.localeCompare(b)), trigrams = names.filter((n) => n !== '—').length
   const activeIds = new Set(live.active.map((a) => a.hostId))
 
   return (
@@ -121,7 +132,7 @@ export default function Fleet() {
             <div className="vm-line"><Place trigram={vm.trigram} env={vm.env} /><State value={vm.state} />{vm.worst && <Sev value={vm.worst} />}</div>
             <div className="vm-nums"><div><b>{vm.open}</b>open</div><div><b>{vm.fixed}</b>fixed</div><div><b>{vm.updates ?? '—'}</b>updates in dnf</div><div className={vm.alerts ? 'warn' : ''}><b>{vm.alerts}</b>look wrong</div></div>
             <p className="muted">{vm.app && <>{vm.app}<br /></>}{activeIds.has(vm.id) ? 'Connected right now' : vm.byHand ? 'No SSH access: a person checks this server' : `Last checked ${ago(vm.checkedAt)}`}{vm.kernelUpdate && ' · newer kernel available'}</p>
-            <div className="row"><button onClick={() => go(`server/${vm.id}/history`)}>Open server</button>{vm.byHand ? <button className="secondary" onClick={() => go('manual', { q: vm.ip })}>Manual check</button> : <><button className="secondary" onClick={() => run('verify', [vm.id])}>Check now</button><button className="secondary" onClick={() => run('patch', [vm.id])}>Patch</button></>}</div>
+            <div className="row"><button onClick={() => go(`server/${vm.id}/history`)}>Open server</button>{vm.byHand ? <button className="secondary" onClick={() => go('manual', { q: vm.ip })}>Manual check</button> : <><button className="secondary" onClick={() => run('verify', [vm.id])}>Check now</button>{admin && <button className="secondary" onClick={() => run('patch', [vm.id])}>Patch</button>}</>}</div>
           </div>
         ) : null}
         <div className="panel now">
@@ -139,9 +150,14 @@ export default function Fleet() {
 
       <footer className="fleet-foot" ref={foot}>
         <div className="seg" role="group" aria-label="View">{[['3d', '3D'], ['grid', 'Flat map']].map(([k, l]) => <button key={k} className={view === k ? 'on' : ''} aria-pressed={view === k} onClick={() => choose(k)}>{l}</button>)}</div>
-        {view === '3d' && <><label className="switch"><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /><i />Follow connections</label>
+        {view === '3d' && <><div className="stepper" role="group" aria-label="Move to a trigram">
+          <button className="secondary" aria-label="Previous trigram" title="Previous trigram (left arrow key)" onClick={() => scene.current?.step('left')}>‹</button>
+          <select aria-label="Go to trigram" value={where} onChange={(e) => { setFollow(false); if (e.target.value) scene.current?.focus(e.target.value, 700); else scene.current?.frameAll(true) }}><option value="">Go to trigram</option>{names.map((n) => <option key={n}>{n}</option>)}</select>
+          <button className="secondary" aria-label="Next trigram" title="Next trigram (right arrow key)" onClick={() => scene.current?.step('right')}>›</button></div>
+          <label className="switch"><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /><i />Follow connections</label>
           <button className="secondary" onClick={() => { setFollow(false); set({ trigram: '' }) }}>Show all</button></>}
         {live.job ? <JobBar j={live.job} /> : <span className="muted idle">No job running</span>}
+        {view === '3d' && <p className="map-help">Drag to slide. Scroll to zoom. Shift and drag to turn. Arrow keys go to the next trigram.</p>}
       </footer>
       {hover && !document.hidden && view === '3d' && <div className="tip" style={{ left: hover.x + 16, top: hover.y + 12 }}><b>{hover.vm.name}</b><span className="mono">{hover.vm.ip}</span>
         <span>{hover.vm.trigram || '—'} {hover.vm.env} · <i style={{ background: stateOf(hover.vm.state).color }} /> {stateOf(hover.vm.state).label}</span><span>{hover.vm.open} open · {hover.vm.fixed} fixed{hover.vm.alerts ? ` · ${hover.vm.alerts} look wrong` : ''}</span></div>}

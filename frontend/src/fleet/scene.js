@@ -60,8 +60,8 @@ function textTexture(w, h, draw) {
 }
 
 export class FleetScene {
-  constructor(box, tagBox, { onHover, onPick }) {
-    this.box = box; this.tagBox = tagBox; this.onHover = onHover; this.onPick = onPick
+  constructor(box, tagBox, { onHover, onPick, onWhere }) {
+    this.box = box; this.tagBox = tagBox; this.onHover = onHover; this.onPick = onPick; this.onWhere = onWhere
     this.vms = []; this.byId = new Map(); this.active = new Map(); this.flashes = new Map(); this.heights = new Map()
     this.match = null; this.follow = true; this.hovered = null; this.selected = null; this.lastDraw = 0; this.wake = 0
     this.calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -73,8 +73,12 @@ export class FleetScene {
     this.scene.background = new THREE.Color('#0a1015')
     this.camera = new THREE.PerspectiveCamera(34, 1, 0.5, 2000)
     const c = this.controls = new OrbitControls(this.camera, r.domElement)
-    Object.assign(c, { enableDamping: true, dampingFactor: 0.09, maxPolarAngle: 1.36, minPolarAngle: 0.15, minAzimuthAngle: -1.2, maxAzimuthAngle: 1.2, minDistance: 9, screenSpacePanning: false })
-    c.addEventListener('start', () => { this.tween = null; this.follow && this.onFollowBroken?.() })
+    Object.assign(c, { enableDamping: true, dampingFactor: 0.09, maxPolarAngle: 1.36, minPolarAngle: 0.15, minAzimuthAngle: -1.2, maxAzimuthAngle: 1.2, minDistance: 9, screenSpacePanning: false, zoomToCursor: true })
+    // Like a map: drag slides, the right button (or Shift) turns, the wheel zooms to the pointer
+    c.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }
+    c.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }
+    r.domElement.style.cursor = 'grab'
+    c.addEventListener('start', () => this.byHand())
     c.addEventListener('change', () => this.poke(300))
     this.scene.add(new THREE.HemisphereLight('#d9ecf8', '#16222b', 2.2))
     const sun = new THREE.DirectionalLight('#ffffff', 2.1); sun.position.set(-30, 60, 40); this.scene.add(sun)
@@ -92,20 +96,83 @@ export class FleetScene {
 
   poke(ms = 100) { this.wake = Math.max(this.wake, performance.now() + ms) }
 
+  /** The user moves the view: stop the running flight, and do not put the view back later. */
+  byHand() {
+    this.tween = null; this.fitted = null
+    if (this.where) { this.where = null; this.onWhere?.('') }
+    if (this.follow) this.onFollowBroken?.()
+  }
+
+  /** Slides over the floor by this many pixels, to the right and towards the viewer. */
+  slide(px, py = 0) {
+    this.byHand()
+    const cam = this.camera, to = this.controls.target, size = (2 * cam.position.distanceTo(to) * Math.tan((cam.fov * Math.PI) / 360)) / this.H
+    const side = new THREE.Vector3().setFromMatrixColumn(cam.matrix, 0).setY(0).normalize(), near = new THREE.Vector3().crossVectors(side, cam.up).normalize()
+    const by = side.multiplyScalar(px * size).addScaledVector(near, -py * size)
+    to.add(by); cam.position.add(by); this.poke(300)
+  }
+
+  /** The middle of the view stays over the fleet, so nobody gets lost. */
+  keepOver() {
+    if (this.tween || this.fitted || !this.plan) return
+    const to = this.controls.target, w = this.plan.width / 2 + 4, d = this.plan.depth / 2 + 10
+    const x = Math.max(-w, Math.min(w, to.x)) - to.x, z = Math.max(-d, Math.min(d, to.z)) - to.z
+    if (x || z) { to.x += x; to.z += z; this.camera.position.x += x; this.camera.position.z += z }
+  }
+
+  /** The trigram whose name is under the pointer */
+  nameAt(x, y) {
+    if (!this.plan) return null
+    this.mouse.set(x, y); this.ray.setFromCamera(this.mouse, this.camera)
+    const g = this.ray.ray.intersectPlane(this.floor ||= new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
+    return g ? this.plan.plates.find((p) => g.x > p.x && g.x < p.x + p.w && g.z > p.z + p.d - FRONT && g.z < p.z + p.d) || null : null
+  }
+
+  /** To the trigram beside this one: right and left go through all of them row by row, up and down change the row. */
+  step(way) {
+    if (!this.plan?.plates.length) return
+    const row = (p) => Math.round((p.z + p.d) * 10), list = [...this.plan.plates].sort((a, b) => row(a) - row(b) || a.x - b.x), mid = (p) => p.x + p.w / 2, at = this.controls.target
+    const here = this.where && this.where !== 'all' ? this.where : this.where === 'all' ? null
+      : list.reduce((a, b) => (Math.hypot(mid(b) - at.x, b.z + b.d / 2 - at.z) < Math.hypot(mid(a) - at.x, a.z + a.d / 2 - at.z) ? b : a))
+    let next
+    if (!here) next = way === 'left' ? list[list.length - 1] : list[0]
+    else if (way === 'left' || way === 'right') next = list[(list.indexOf(here) + (way === 'right' ? 1 : -1) + list.length) % list.length]
+    else {
+      const rows = [...new Set(list.map(row))], z = rows[rows.indexOf(row(here)) + (way === 'down' ? 1 : -1)]
+      if (z === undefined) return
+      next = list.filter((p) => row(p) === z).reduce((a, b) => (Math.abs(mid(b) - mid(here)) < Math.abs(mid(a) - mid(here)) ? b : a))
+    }
+    if (this.follow) this.onFollowBroken?.()
+    this.focus(next.trigram, 700)
+  }
+
   events() {
     const el = this.renderer.domElement
     let down = null
     this.on = {
-      pointermove: (e) => { const b = el.getBoundingClientRect(); this.pointer = [((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1, e.clientX - b.left, e.clientY - b.top]; this.pointed = true; this.poke() },
+      pointermove: (e) => { const b = el.getBoundingClientRect(); this.pointer = [((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1, e.clientX - b.left, e.clientY - b.top]; this.pointed = !down; if (down && this.hovered) this.setHover(null); this.poke() },
       pointerleave: () => { this.pointer = null; this.setHover(null); this.repaint = true; this.poke() },
-      pointerdown: (e) => { down = [e.clientX, e.clientY] },
+      pointerdown: (e) => { down = [e.clientX, e.clientY]; el.style.cursor = 'grabbing' },
+      pointercancel: () => { down = null; el.style.cursor = 'grab' },
       pointerup: (e) => {
-        if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return
-        const b = el.getBoundingClientRect()
-        this.onPick(this.at(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1))
+        const from = down
+        down = null; el.style.cursor = 'grab'
+        if (!from || e.button !== 0 || Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 5) return
+        const b = el.getBoundingClientRect(), x = ((e.clientX - b.left) / b.width) * 2 - 1, y = -((e.clientY - b.top) / b.height) * 2 + 1
+        const vm = this.at(x, y), name = !vm && this.nameAt(x, y)
+        this.onPick(vm)
+        if (name) { if (this.follow) this.onFollowBroken?.(); this.focus(name.trigram, 700) }
       },
     }
     Object.entries(this.on).forEach(([k, f]) => el.addEventListener(k, f))
+    // Two fingers sideways on a trackpad, a tilting wheel, or Shift and the wheel. Up and down stays zoom.
+    this.wheel = (e) => {
+      const x = e.deltaX || (e.shiftKey ? e.deltaY : 0)
+      if (e.ctrlKey || Math.abs(x) <= Math.abs(e.shiftKey ? 0 : e.deltaY)) return
+      e.preventDefault(); e.stopPropagation()
+      this.slide(x * (e.deltaMode === 1 ? 20 : 1))
+    }
+    this.box.addEventListener('wheel', this.wheel, { capture: true, passive: false })
   }
 
   at(x, y) {
@@ -118,7 +185,7 @@ export class FleetScene {
 
   setHover(vm, x, y) {
     this.hovered = vm
-    this.renderer.domElement.style.cursor = vm ? 'pointer' : ''
+    this.renderer.domElement.style.cursor = vm ? 'pointer' : 'grab'
     this.onHover(vm, x, y)
   }
 
@@ -277,16 +344,16 @@ export class FleetScene {
     if (best !== this.where) this.focus(best.trigram)
   }
 
-  frameAll(smooth) { this.where = 'all'; this.fit(0, 0, this.plan.width, this.plan.depth, smooth, this.hub.position.y + 1.5) }
-  focus(trigram) {
+  frameAll(smooth) { this.where = 'all'; this.onWhere?.(''); this.fit(0, 0, this.plan.width, this.plan.depth, smooth, this.hub.position.y + 1.5) }
+  focus(trigram, ms) {
     const p = this.plan?.plates.find((x) => x.trigram === trigram)
     if (!p) return
-    this.where = p
-    this.fit(p.x + p.w / 2, p.z + p.d / 2, p.w + 4, p.d + 4, true, 5)
+    this.where = p; this.onWhere?.(p.trigram)
+    this.fit(p.x + p.w / 2, p.z + p.d / 2, p.w + 4, p.d + 4, true, 5, ms)
   }
 
   /** Finds the distance at which the area fills the free part of the picture. */
-  fit(x, z, w, d, smooth, up) {
+  fit(x, z, w, d, smooth, up, ms = 1500) {
     this.fitted = [x, z, w, d, up]
     const angle = 0.62, cam = this.probe ||= new THREE.PerspectiveCamera(), v = new THREE.Vector3(), { fw, fh } = this.free()
     cam.fov = (2 * Math.atan(Math.tan((this.camera.fov * Math.PI) / 360) * (fh / this.H)) * 180) / Math.PI
@@ -315,7 +382,7 @@ export class FleetScene {
     const eye = new THREE.Vector3(to.x, far * Math.sin(angle), to.z + far * Math.cos(angle))
     if (!smooth || this.calm) { this.controls.target.copy(to); this.camera.position.copy(eye); this.controls.update(); this.poke(300); return }
     this.moved = performance.now()
-    this.tween = { at: this.moved, ms: 1500, from: this.camera.position.clone(), to: eye, tf: this.controls.target.clone(), tt: to }
+    this.tween = { at: this.moved, ms, from: this.camera.position.clone(), to: eye, tf: this.controls.target.clone(), tt: to }
     this.poke(1700)
   }
 
@@ -395,8 +462,8 @@ export class FleetScene {
       this.camera.position.lerpVectors(this.tween.from, this.tween.to, e); this.controls.target.lerpVectors(this.tween.tf, this.tween.tt, e)
       if (t >= 1) this.tween = null
     }
-    this.controls.update()
-    if (this.pointer && (this.pointed || this.tween)) { this.pointed = false; const vm = this.at(this.pointer[0], this.pointer[1]); if (vm !== this.hovered) this.repaint = true; if (vm || this.hovered) this.setHover(vm, this.pointer[2], this.pointer[3]) }
+    this.controls.update(); this.keepOver()
+    if (this.pointer && (this.pointed || this.tween)) { this.pointed = false; const vm = this.at(this.pointer[0], this.pointer[1]); if (vm !== this.hovered) this.repaint = true; if (vm || this.hovered) this.setHover(vm, this.pointer[2], this.pointer[3]); if (!vm && this.nameAt(this.pointer[0], this.pointer[1])) this.renderer.domElement.style.cursor = 'pointer'; else if (!vm) this.renderer.domElement.style.cursor = 'grab' }
     if (this.repaint || this.growing || this.flashes.size) { this.repaint = false; this.growing = this.paint(now); if (this.growing) this.poke(80) }
     this.links(now)
     if (this.active.size && !this.calm) { this.rings[0].rotation.z = now / 1400; this.rings[1].rotation.x = Math.PI / 2 + Math.sin(now / 1700) * 0.35; this.rings[2].rotation.y = Math.sin(now / 1300) * 0.4 }
@@ -411,6 +478,7 @@ export class FleetScene {
   dispose() {
     this.dead = true
     cancelAnimationFrame(this.raf); this.watch.disconnect(); this.controls.dispose()
+    this.box.removeEventListener('wheel', this.wheel, { capture: true })
     Object.entries(this.on).forEach(([k, f]) => this.renderer.domElement.removeEventListener(k, f))
     this.clear(this.scene); this.tagBox.replaceChildren(); this.renderer.dispose(); this.renderer.domElement.remove()
   }

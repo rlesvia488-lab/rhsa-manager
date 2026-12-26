@@ -20,5 +20,7 @@ public interface ManualTaskRepository extends JpaRepository<ManualTask, Long> {
     @org.springframework.data.jpa.repository.Query("select count(distinct t.host.id) from ManualTask t where t.status in :s")
     long countServers(@org.springframework.data.repository.query.Param("s") Collection<ManualStatus> s);
 
+    boolean existsByReasonAndStatusInAndDetailsStartingWith(ManualReason reason, Collection<ManualStatus> statuses, String start);
+
     long countByStatusIn(Collection<ManualStatus> statuses);
 }
