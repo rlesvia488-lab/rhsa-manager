@@ -1,0 +1,193 @@
+# ---------------------------------------------------------------------------
+# RHSA Manager configuration.
+# Override anything here with an external file:
+#   java -jar rhsa-manager.jar --spring.config.additional-location=/etc/rhsa-manager/application.yml
+# or with environment variables (RHSA_SSH_KEY1_PATH, RHSA_ADMIN_PASSWORD, ...).
+# ---------------------------------------------------------------------------
+server:
+  port: ${RHSA_PORT:8080}
+  # 0.0.0.0 = reachable from other machines. Behind nginx on the same VM set RHSA_BIND=127.0.0.1
+  address: ${RHSA_BIND:0.0.0.0}
+  # Set RHSA_BEHIND_PROXY=native when nginx sits in front, so the app knows it is used over https
+  forward-headers-strategy: ${RHSA_BEHIND_PROXY:none}
+  error:
+    include-message: always
+  servlet:
+    session:
+      timeout: 8h
+      cookie:
+        same-site: strict
+        http-only: true
+
+spring:
+  application:
+    name: rhsa-manager
+  datasource:
+    # Default: embedded H2 file database stored next to the data dir (no install needed).
+    # For PostgreSQL set RHSA_DB_URL=jdbc:postgresql://localhost:5432/rhsa plus user/password.
+    url: ${RHSA_DB_URL:jdbc:h2:file:${rhsa.data-dir}/db/rhsa;AUTO_SERVER=FALSE}
+    username: ${RHSA_DB_USER:rhsa}
+    password: ${RHSA_DB_PASSWORD:rhsa}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate.jdbc.batch_size: 200
+      hibernate.default_batch_fetch_size: 500
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 200MB
+  mail:
+    host: ${RHSA_SMTP_HOST:}
+    port: ${RHSA_SMTP_PORT:25}
+    username: ${RHSA_SMTP_USER:}
+    password: ${RHSA_SMTP_PASSWORD:}
+
+management:
+  health:
+    mail:
+      enabled: false   # SMTP is optional; a missing mail server must not make the app look down
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+rhsa:
+  data-dir: ${RHSA_DATA_DIR:/opt/rhsa-manager/data}
+  # Weekly files (Excel or CSV) dropped here are imported automatically, then moved to processed/ or failed/
+  inbox-dir: ${rhsa.data-dir}/inbox
+  report-dir: ${rhsa.data-dir}/reports
+  verify-after-import: true
+  # When the week comes as several files (HO, HA, VH), wait this long for the next one before the servers are checked
+  wait-for-files-seconds: 90
+
+  security:
+    admin-user: ${RHSA_ADMIN_USER:admin}
+    # Required. The app refuses to start without it.
+    admin-password: ${RHSA_ADMIN_PASSWORD:}
+
+  ssh:
+    user: ${RHSA_SSH_USER:rhsa}
+    port: 22
+    key1-path: ${RHSA_SSH_KEY1_PATH:/opt/rhsa-manager/keys/key1}
+    key1-passphrase: ${RHSA_SSH_KEY1_PASSPHRASE:}
+    key2-path: ${RHSA_SSH_KEY2_PATH:/opt/rhsa-manager/keys/key2}
+    key2-passphrase: ${RHSA_SSH_KEY2_PASSPHRASE:}
+    connect-timeout-seconds: 10
+    auth-timeout-seconds: 15
+    command-timeout-seconds: 900
+    # Retries when a host is unreachable (network/timeout). Auth failures are not retried.
+    unreachable-retries: 2
+    unreachable-retry-delay-seconds: 5
+    # How many hosts are worked on at the same time
+    concurrency: 50
+    # STRICT = only hosts already in known_hosts, ACCEPT_NEW = trust on first use, OFF = no check
+    host-key-mode: ACCEPT_NEW
+    # Servers with a real name (letters) have no SSH key and go to the manual checks. Servers named after their IP address,
+    # such as ip-10-1-2-3, are checked over SSH. Can be changed under Settings > SSH access.
+    named-servers-by-hand: true
+    known-hosts-file: ${rhsa.data-dir}/known_hosts
+    # A rebuilt VM shows a new SSH host key, which is refused by default (it could also be an attack). List the hours in
+    # which your VMs are rebuilt and checked first, for example ["SUN 01:00-06:00"]; inside them a new key is accepted and
+    # logged. Outside a window a person confirms per server, in the manual queue.
+    rebuild-windows: []
+
+  # How fixes are checked. Two answers per RHSA: the installed RPM versions against the version Red Hat (data file) or the
+  # Results column says is needed, and dnf/yum on the server: does its repository still offer this RHSA? No internet needed.
+  #   AUTO    = both; when dnf/yum cannot answer, the installed versions decide
+  #   OFFLINE = never ask dnf/yum     REPO = no result without an answer from dnf/yum
+  verify:
+    mode: AUTO
+    repo-timeout-seconds: 180
+
+  # Read-only search for Apache httpd, Tomcat, WSO2, Spring Boot and Java libraries. Runs at the lowest priority.
+  app-scan:
+    enabled: true
+    # false = as the SSH user: folders it cannot read are reported. true = sudo; needs "/bin/sh" in sudoers, which is full root.
+    as-root: false
+    timeout-seconds: 600
+    roots: [/opt, /srv, /home, /usr/local, /app, /apps, /data, /u01, /var/www]
+
+  importing:
+    time-zone: UTC         # of the dates in the weekly file
+    non-rhsa: true         # also import findings without an RHSA (Apache, WSO2, Spring ...)
+    file-kinds: [HO, HA, VH]  # the kinds of file, when the week comes as several files
+    follow-hostname: true  # a new IP with a known hostname is the same server, rebuilt
+
+  qualys:
+    # Ask the Qualys agent to scan right after patching, so the next CSV already shows the fix
+    scan-after-patch: false
+
+  # The "Doesn't look right" page
+  alerts:
+    tolerance-minutes: 60      # a detection this soon after the fix does not count as "after"
+    old-detection-days: 10     # warn when the newest Last Detected of a server is older than this
+
+  backup:
+    keep: 14               # nightly copies of the built-in database in data/backups (0 = off)
+
+  # Remote commands. {advisories} becomes "--advisory=RHSA-x --advisory=RHSA-y", {packages} the outdated package names.
+  commands:
+    os-release: "cat /etc/redhat-release"
+    sudo-check: "sudo -n true"
+    list-security-dnf: "sudo -n dnf -q --refresh updateinfo list --security"
+    list-security-yum: "sudo -n yum -q updateinfo list security"
+    installed-security-dnf: "sudo -n dnf -q updateinfo list --security --installed"
+    installed-security-yum: "sudo -n yum -q updateinfo list security installed"
+    check-update-dnf: "sudo -n dnf -q check-update"
+    check-update-yum: "sudo -n yum -q check-update"
+    update-all-dnf: "sudo -n dnf -y upgrade"
+    update-all-yum: "sudo -n yum -y update"
+    patch-dnf: "sudo -n dnf -y upgrade-minimal {advisories}"
+    patch-yum: "sudo -n yum -y update-minimal {advisories}"
+    patch-packages-dnf: "sudo -n dnf -y upgrade {packages}"
+    patch-packages-yum: "sudo -n yum -y update {packages}"
+    qualys-scan: "sudo -n /usr/local/qualys/cloud-agent/bin/cloudagentctl.sh action=demand type=vm"
+    needs-restarting: "sudo -n needs-restarting -r"
+    reboot: "sudo -n shutdown -r +1 'RHSA Manager: reboot after security patching'"
+
+  # Patch groups. Hosts are put in the first group whose rule matches (ip prefix or hostname regex),
+  # otherwise in "default". A group patches automatically only if auto-patch is true AND now is
+  # inside one of its windows. Windows may cross midnight, e.g. "SAT 22:00-04:00".
+  patch:
+    enabled: true
+    max-hosts-per-wave: 100
+    # Do not attempt the same host again within this many hours if the patch failed
+    retry-after-hours: 12
+    groups:
+      - name: default
+        auto-patch: false
+        auto-reboot: false
+        windows: []
+    # Examples:
+    #  - name: abc-prod         # every PRD server of trigram ABC
+    #    trigram: ABC
+    #    env: PRD
+    #    auto-patch: true
+    #    windows: ["SAT 22:00-04:00"]
+    #  - name: dev
+    #    hostname-pattern: ".*(dev|tst).*"
+    #    auto-patch: true
+    #    auto-reboot: true
+    #    windows: ["MON-SUN 00:00-23:59"]
+    #  - name: prod
+    #    ip-prefix: "10.20."
+    #    auto-patch: true
+    #    auto-reboot: true
+    #    windows: ["SAT 22:00-04:00"]
+
+  report:
+    # Comma separated. Empty = reports are only written to report-dir and shown in the UI.
+    email-to: ${RHSA_REPORT_EMAIL_TO:}
+    email-from: ${RHSA_REPORT_EMAIL_FROM:rhsa-manager@localhost}
+    # Days allowed to fix, by Qualys severity (5 = urgent ... 1 = minimal)
+    sla-days: { "5": 7, "4": 14, "3": 30, "2": 60, "1": 90 }
+
+  schedule:
+    backup-cron: "0 30 2 * * *"         # every night 02:30
+    inbox-poll-ms: 60000
+    verify-cron: "0 0 6 * * *"          # every day 06:00
+    patch-cron: "0 */15 * * * *"        # every 15 minutes, only acts inside windows
+    report-cron: "0 0 16 * * FRI"       # Friday 16:00

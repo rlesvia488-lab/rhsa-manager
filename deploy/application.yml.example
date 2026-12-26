@@ -1,0 +1,24 @@
+# Your settings. Anything not listed here keeps its default (see src/main/resources/application.yml).
+# Restart after a change: systemctl restart rhsa-manager
+rhsa:
+  app-scan:
+    # Folders searched for Apache httpd, Tomcat, WSO2, Spring Boot and Java libraries
+    roots: [/opt, /srv, /home, /usr/local, /app, /apps, /data, /u01, /var/www]
+  ssh:
+    concurrency: 50          # servers worked on at the same time
+    # Hours in which the VMs are rebuilt and a new SSH host key is expected, e.g. ["SUN 01:00-06:00"]
+    rebuild-windows: []
+  qualys:
+    scan-after-patch: false  # ask the Qualys agent to scan right after patching
+  patch:
+    groups:
+      # Nothing is patched automatically until a group has auto-patch: true and a window. Example:
+      # - name: test
+      #   hostname-pattern: ".*(dev|tst).*"
+      #   auto-patch: true
+      #   auto-reboot: true
+      #   windows: ["MON-FRI 22:00-02:00"]
+      - name: default
+        auto-patch: false
+        auto-reboot: false
+        windows: []

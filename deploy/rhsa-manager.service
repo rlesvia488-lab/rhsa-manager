@@ -1,0 +1,19 @@
+[Unit]
+Description=RHSA Manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=rhsa
+Group=rhsa
+WorkingDirectory=/opt/rhsa-manager
+EnvironmentFile=/etc/rhsa-manager/rhsa-manager.env
+ExecStart=/usr/bin/java -Xms512m -Xmx2g -jar /opt/rhsa-manager/rhsa-manager.jar --spring.config.additional-location=optional:file:/etc/rhsa-manager/
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/opt/rhsa-manager/data
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+# Which commands the SSH user must be able to run with sudo, without a password, on the RHEL servers.
+# Checking works without any of them. They are needed to patch, to reboot, to start a Qualys scan, and on servers where
+# only root may read the dnf/yum repositories. If your SSH user already has sudo rights, nothing has to be added.
+# To add it by hand on a server: /etc/sudoers.d/rhsa, checked with: visudo -cf
+Defaults:rhsa !requiretty
+rhsa ALL=(root) NOPASSWD: /usr/bin/true, /usr/bin/dnf, /usr/bin/yum, /usr/bin/needs-restarting, /usr/sbin/shutdown
+rhsa ALL=(root) NOPASSWD: /usr/local/qualys/cloud-agent/bin/cloudagentctl.sh action=demand type=vm
