@@ -97,7 +97,7 @@ public class VaultClient {
     public String field(Map<String, String> secret, String field, String path) throws VaultException {
         String v = secret.get(field.trim());
         if (v == null || v.isBlank()) throw new VaultException("The secret at " + path + " has no field \"" + field + "\". It has: " + String.join(", ", secret.keySet()));
-        return v;
+        return v.replaceAll("[\\r\\n]+$", ""); // typed into "vault kv put password=-", the Enter key is stored too
     }
 
     private JsonNode call(String method, String path, String body, String what) throws VaultException {

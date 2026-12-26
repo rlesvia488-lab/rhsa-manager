@@ -78,6 +78,7 @@ class VaultTest {
         answers.put("/v1/secret/data/locked", "403");
         assertThatThrownBy(() -> v.read("secret/locked")).hasMessageContaining("may not read").hasMessageContaining("secret/data/locked");
         assertThatThrownBy(() -> v.field(Map.of("key", "x"), "private_key", "secret/a")).hasMessageContaining("It has: key");
+        assertThat(v.field(Map.of("password", " a b\n"), "password", "secret/a")).isEqualTo(" a b");
         VaultConfig bad = cfg();
         bad.secretId = "wrong";
         assertThatThrownBy(() -> new VaultClient(bad).login()).hasMessageContaining("invalid role or secret ID").hasMessageNotContaining("wrong");

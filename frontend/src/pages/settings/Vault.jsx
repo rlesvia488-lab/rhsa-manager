@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { api, ago } from '../../api.js'
 import { Loading, Notice } from '../../components.jsx'
+import VaultGuide from './VaultGuide.jsx'
 
 /** Vault login with address, namespace, role ID and secret ID; then where the SSH keys and the database login are. */
 export default function Vault() {
@@ -9,8 +10,10 @@ export default function Vault() {
   const [steps, setSteps] = useState(null)
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState(null)
+  const [guide, setGuide] = useState(false)
   const take = (x) => { setV(x); setC(x.config) }
   useEffect(() => { api.get('/api/settings/vault').then(take).catch((e) => setMsg({ error: true, text: e.message })) }, [])
+  const closeGuide = useCallback(() => setGuide(false), [])
   if (!c) return <Loading error={msg?.text} />
   const text = (k, label, more = {}) => (
     <label className={more.full ? 'full' : ''}>{label}<input value={c[k] ?? ''} spellCheck="false" autoComplete="off" placeholder={more.ph} type={more.type || 'text'} onChange={(e) => setC({ ...c, [k]: more.type === 'number' ? Number(e.target.value) : e.target.value })} />{more.hint && <small>{more.hint}</small>}</label>)
@@ -22,7 +25,8 @@ export default function Vault() {
   return (
     <div className="settings">
       <Notice msg={msg} onClose={() => setMsg(null)} />
-      <section className="block"><div className="block-head"><h2>Vault connection</h2><div className="spacer" />{toggle('enabled', c.enabled ? 'On' : 'Off')}</div>
+      {guide && <VaultGuide c={c} onClose={closeGuide} />}
+      <section className="block"><div className="block-head"><h2>Vault connection</h2><div className="spacer" /><button className="secondary small" onClick={() => setGuide(true)}>How to set up Vault</button>{toggle('enabled', c.enabled ? 'On' : 'Off')}</div>
         {v.config.enabled && <p className={v.lastError ? 'error-text' : 'muted'}>{v.lastError || (v.lastOk ? `Vault answered ${ago(v.lastOk)}.` : 'Not used yet.')}</p>}
         <div className="form two">
           {text('address', 'Address (URL)', { ph: 'https://vault.example.local', hint: 'The full login address works too' })}

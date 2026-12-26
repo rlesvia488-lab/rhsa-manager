@@ -93,9 +93,82 @@ Then open `http://<vm>:8080`. For HTTPS, or to serve the pages from nginx with t
 
 Sign in as the local administrator and set up WSO2 for everybody else: [HANDOVER.md](HANDOVER.md#sign-in-with-wso2).
 
-The two private keys come from Vault (**Settings**) or from `/opt/rhsa-manager/keys/key1` and `key2`. To patch, the SSH user needs sudo for the
+The two private keys come from Vault ([Vault setup](#vault-setup)) or from `/opt/rhsa-manager/keys/key1` and `key2`. To patch, the SSH user needs sudo for the
 commands in `deploy/sudoers-rhsa`. Being allowed to run `dnf` through sudo is effectively root, so treat the two private keys
 as root credentials.
+
+## Vault setup
+The app reads two things from HashiCorp Vault: the **SSH keys** and the **database login**. The same guide is in the app under
+**Settings, Vault, How to set up Vault**, where it shows the paths and names you entered.
+
+### 1. Create the secrets
+In the key/value (KV) engine. In the Vault console: open the engine `secret`, **Create secret**, enter the path (`rhsa/ssh-key-1`), then add
+one line per variable. The paths and names below are suggestions. Others work too, but Vault and the page must match exactly, capitals included.
+
+| Secret path | Variable | Value | Field in Settings, Vault |
+|---|---|---|---|
+| `secret/rhsa/ssh-key-1` | `private_key` | The whole private key, with its BEGIN and END lines | First key: Field with the private key |
+| | `passphrase` | Passphrase, only if the key has one | First key: Field with its passphrase |
+| | `username` | SSH user on the servers. Optional, `RHSA_SSH_USER` is used without it | Field with the SSH user name |
+| `secret/rhsa/ssh-key-2` | `private_key` | The second private key | Second key: Field with the private key |
+| | `passphrase` | Passphrase, only if the key has one | Second key: Field with its passphrase |
+| `secret/rhsa/db` | `username` | PostgreSQL user | Database login: Field with the user name |
+| | `password` | PostgreSQL password | Database login: Field with the password |
+
+- Leave out a variable you do not need, and leave its field on the page empty. An empty variable gives an error.
+- Do not write `data/` in a path on the page. The app adds it for KV version 2.
+- The server, port, name and encryption of the database are entered on the page. They are not read from Vault.
+
+The same with commands. `@file` reads a file and `-` asks for the value, so nothing secret stays in the shell history:
+
+```bash
+vault kv put   -mount=secret rhsa/ssh-key-1 private_key=@key1 username=rhsa
+vault kv patch -mount=secret rhsa/ssh-key-1 passphrase=-     # only if the key has one; type it, Enter, Ctrl+D
+vault kv put   -mount=secret rhsa/ssh-key-2 private_key=@key2
+vault kv put   -mount=secret rhsa/db username=rhsa password=-
+```
+
+### 2. Let the app read them
+Save this policy as `rhsa-manager`. For KV version 1, leave out `data/`.
+
+```hcl
+path "secret/data/rhsa/*" {
+  capabilities = ["read"]
+}
+```
+
+Then create an AppRole with it. The app signs in many times, so the secret ID must not be limited to a number of uses.
+Here it lasts 90 days (2160h); after that, enter a new one.
+
+```bash
+vault auth enable approle          # once, if it is not on yet
+vault write auth/approle/role/rhsa-manager \
+  token_policies=rhsa-manager token_ttl=1h token_num_uses=0 \
+  secret_id_num_uses=0 secret_id_ttl=2160h
+vault read auth/approle/role/rhsa-manager/role-id
+vault write -f auth/approle/role/rhsa-manager/secret-id
+```
+
+With a namespace, do all of this inside that namespace.
+
+### 3. Enter the login
+On the page **Settings, Vault**, or as a variable in `/etc/rhsa-manager/rhsa-manager.env`. The variable wins over the page and needs a restart.
+
+| Field on the page | Variable | Value |
+|---|---|---|
+| Address (URL) | `RHSA_VAULT_ADDR` | `https://vault.example.local` |
+| Namespace | `RHSA_VAULT_NAMESPACE` | Empty when you have none |
+| Role ID | `RHSA_VAULT_ROLE_ID` | From step 2 |
+| Secret ID | `RHSA_VAULT_SECRET_ID` | From step 2 |
+| Token | `RHSA_VAULT_TOKEN` | Instead of role ID and secret ID |
+| Bearer token for a gateway | `RHSA_VAULT_GATEWAY_TOKEN` | Only if a gateway in front of Vault asks for it |
+
+The switches, secret paths and field names are set on the page only.
+
+### 4. Switch it on
+1. Turn on the switches for the connection, the SSH keys and the database.
+2. **Test without saving** signs in, reads each secret and opens the database.
+3. **Save**. SSH keys are used at once. The database login needs a restart of the app.
 
 ## Build
 ```bash
@@ -111,4 +184,23 @@ Everything is in `src/main/resources/application.yml`. You can override any valu
 `/etc/rhsa-manager/application.yml`. The remote commands themselves are configurable (`rhsa.commands.*`), for example
 to drop `--refresh` if your Satellite is slow.
 
-The database is an embedded H2 file in `data/db/` by default. Set `RHSA_DB_URL` to a PostgreSQL URL to use PostgreSQL instead.
+### Variables in `/etc/rhsa-manager/rhsa-manager.env`
+| Variable | Default | What it is | From Vault instead? |
+|---|---|---|---|
+| `RHSA_PORT` | `8080` | Port of the app | |
+| `RHSA_BIND` | `0.0.0.0` | `127.0.0.1` behind nginx | |
+| `RHSA_BEHIND_PROXY` | `none` | `native` behind nginx | |
+| `RHSA_DATA_DIR` | `/opt/rhsa-manager/data` | Data folder | |
+| `RHSA_ADMIN_USER` | `admin` | Local administrator | No |
+| `RHSA_ADMIN_PASSWORD` | none, required | Its password | No |
+| `RHSA_SSH_USER` | `rhsa` | SSH user on the servers | Yes |
+| `RHSA_SSH_KEY1_PATH`, `RHSA_SSH_KEY2_PATH` | `/opt/rhsa-manager/keys/key1`, `key2` | Private key files | Yes |
+| `RHSA_SSH_KEY1_PASSPHRASE`, `RHSA_SSH_KEY2_PASSPHRASE` | empty | Their passphrases | Yes |
+| `RHSA_DB_URL` | built-in H2 file | `jdbc:postgresql://db.example.local:5432/rhsa` for PostgreSQL | No, entered on the page |
+| `RHSA_DB_USER`, `RHSA_DB_PASSWORD` | `rhsa` | Database login | Yes |
+| `RHSA_VAULT_*` | empty | Vault login, see [Vault setup](#3-enter-the-login) | |
+| `RHSA_WSO_ADDR`, `RHSA_WSO_CLIENT_ID`, `RHSA_WSO_CLIENT_SECRET`, `RHSA_WSO_ADMINS` | empty | WSO2 sign-in; also under Settings, Sign-in | No |
+| `RHSA_SMTP_HOST`, `RHSA_SMTP_PORT`, `RHSA_SMTP_USER`, `RHSA_SMTP_PASSWORD` | port `25` | Mail server for the report | No |
+| `RHSA_REPORT_EMAIL_TO`, `RHSA_REPORT_EMAIL_FROM` | from `rhsa-manager@localhost` | Who gets the report | |
+
+The database is an embedded H2 file in `data/db/` by default.

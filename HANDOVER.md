@@ -204,7 +204,8 @@ The keys come from Vault (below) or from `/opt/rhsa-manager/keys/key1` and `key2
 
 ### Vault
 
-**Settings, Vault**: address, namespace, role ID and secret ID. Then the paths of the secrets:
+**Settings, Vault**: address, namespace, role ID and secret ID. The button **How to set up Vault** there lists every secret, variable name
+and policy to create; [README.md](README.md#vault-setup) has the same guide. Then the paths of the secrets:
 
 - **SSH keys**: one path and field per key, plus the user name if you keep it there. Read at the start and again after 10 minutes, kept in memory only.
 - **Database login**: used at the next start of the app.
