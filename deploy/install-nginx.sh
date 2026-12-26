@@ -14,7 +14,13 @@ if [ ! -f "$crt" ]; then
   openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=$(hostname -f 2>/dev/null || uname -n)" -keyout "$key" -out "$crt" 2>/dev/null
   echo "Made a temporary certificate. Replace $crt and $key with one from your CA."
 fi
-[ -f /etc/nginx/conf.d/rhsa-manager.conf ] || install -m 644 deploy/nginx/rhsa-manager.conf /etc/nginx/conf.d/rhsa-manager.conf
+conf=/etc/nginx/conf.d/rhsa-manager.conf
+[ -f $conf ] || install -m 644 deploy/nginx/rhsa-manager.conf $conf
+# A file from version 3.0 stays as you changed it, but must also pass the WSO2 sign-in to the app
+if ! grep -q 'oauth2/' $conf; then
+  sed -i.before-3.1 -e 's#login$|logout$|#login$|login/|logout$|oauth2/|#' -e 's#^\( *\)proxy_read_timeout#\1proxy_buffer_size 16k;\n\1proxy_buffers 8 16k;\n&#' $conf
+  grep -q 'oauth2/' $conf || echo "Add login/ and oauth2/ to the backend location in $conf yourself, see deploy/nginx/rhsa-manager.conf"
+fi
 # The jar answers nginx only, and knows that the user is on https
 env=/etc/rhsa-manager/rhsa-manager.env
 for line in RHSA_BIND=127.0.0.1 RHSA_BEHIND_PROXY=native; do
